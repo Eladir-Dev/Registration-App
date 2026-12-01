@@ -10,21 +10,30 @@ Contributers:
 Description:
 This script will be used to handle the forms data and send it to the backend.
 ======================Modification Info==========================
-Last modification date: 9/nov/2026
+Last modification date: 1/dic/2026
 Last modified by: Eduardo J. Matos
 -----------------------------------------------------------------
 Last modifications:
-    * Participant creation added.
-        - The method create_participant was created. This method
-          adds all the participants in the excel to the data base.
+    * Updated Imports and Class-Level Attributes.
+        - _session and _console are now initialized as class-level attributes.
+    * Create method added.
+        - This method allows for the creation of a Forms instance and 
+          immediately saves it to the backend. Save no longer hapens in the constructor.
+    * A helper method (_request) was created.
+        - This method sends an HTTP request, logs errors with response details, 
+          and returns JSON.
+    * Most of the methods were updated to use the _request method for HTTP requests.
 ================================================================
 """
-import requests
+import logging
 import os
+from textwrap import dedent
+import requests
 from openpyxl import load_workbook
 from rich.console import Console
-from rich.json import JSON
 from participant import Participant
+
+logger = logging.getLogger(__name__)
 
 """
 data format:
@@ -39,61 +48,115 @@ data format:
 }
 """
 class Forms():
+    _session = requests.Session()
+    _console = Console(color_system="truecolor")
+
     def __init__(self, user_fk, drive_url, data, id_pk=None, event_fk=None):
         self.id_pk = id_pk
         self.user_fk = user_fk
         self.event_fk = event_fk
         self.data = data # json that contains: for example {"name"= "A", "email"="B", "phone"="C"}
         self.drive_url = drive_url
-        self.json = self.to_json()
+        # self.json = self.to_json()
 
-        base_url = os.getenv("API_BASE_URL")
-        self.url = f"{base_url}/forms"
+        self.base_url = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
+        self.url = f"{self.base_url}/forms"
 
-        self.save()  # Call save method to send data to the backend
+        # self.save()  # Call save method to send data to the backend
         
         # if self.data is None:
         #     self.import_data()  # Import data from the associated Excel file
         
+    @classmethod
+    def create(cls, **kwargs):
+        """
+        Creates a Forms instance and immediately saves it to the backend.
+        Parameters:
+            **kwargs: Keyword arguments to initialize the Forms instance.
+        Returns:
+            Forms: The created Forms instance.
+        """
+        form = cls(**kwargs)
+        form.save()
+        return form
+
+    def _request(self, method, url, **kwargs):
+        """
+        Sends an HTTP request, logs errors with response details, and returns JSON.
+        Parameters:
+            method (str): The HTTP method (GET, POST, PUT, DELETE).
+            url (str): The URL to send the request to.
+            **kwargs: Additional arguments for the request (e.g., headers, data).
+        Returns:
+            dict: The JSON response from the server or an error message.
+        """
+        kwargs.setdefault("timeout", 120)
+        try:
+            response = self._session.request(method, url, **kwargs)
+            response.raise_for_status()
+            return response.json() if response.content else None
+        except requests.exceptions.HTTPError as err:
+            try:
+                details = err.response.json()
+            except ValueError:
+                details = err.response.text
+            logger.error("HTTP Error on %s %s: %s | Details: %s", method, url, err, details)
+            raise
+        except requests.exceptions.RequestException as err:
+            logger.error("Connection Error on %s %s: %s", method, url, err)
+            raise
 
     def __str__(self):
-        # json_bonito = self.json.dumps(self.data, indent=4, sort_keys=True, ensure_ascii=False)
-        # 1. Crear una instancia de Console habilitando los colores de terminal
-        console = Console(color_system="truecolor")
-        output = f"""id_fk: {self.id_fk}
-        user_fk: {self.user_fk}
-        event_fk: {self.event_fk}
-        data: {self.data}
-        drive_url: {self.drive_url}"""
-        # 2. Capturar la salida en lugar de mandarla a la pantalla
-        with console.capture() as capture:
-            console.print_json(data=self.json)
+        """
+        Returns a string representation of the Forms instance.
+        """
+        output = dedent(f"""\
+            id_pk: {self.id_pk}
+            user_fk: {self.user_fk}
+            event_fk: {self.event_fk}
+            data: {self.data}
+            drive_url: {self.drive_url}""")
 
-        # 3. Guardar el resultado en una variable de tipo string
-        # return capture.get()
-        return output
-        # return f"Forms class: {json_bonito}"
+        with self._console.capture() as capture:
+            self._console.print_json(data=self.to_json())
+
+        return f"{output}\n{capture.get()}"
 
     def refresh(self):
-        """
-        This function will be used to refresh the form data from the backend.
-        :return: None
-        """
-        try:
-            response = requests.get(f"{self.url}/{self.id_pk}", timeout=120)
-            response.raise_for_status()  # Raise an exception for HTTP errors
-            updated_record = response.json()
-            self.user_fk = updated_record.get("user_fk")
-            self.event_fk = updated_record.get("event_fk")
-            self.data = updated_record.get("data")
-            self.drive_url = updated_record.get("drive_url")
-            self.json = self.to_json()  # Update the JSON representation
-            print("Refresh successful:", updated_record)
-        except requests.exceptions.HTTPError as err:
-            print(f"HTTP Error: {err}")
-            print("Details:", response.json())
-        except requests.exceptions.RequestException as err:
-            print(f"Connection Error: {err}")
+        if not self.id_pk:
+            raise ValueError("Cannot refresh: id_pk is missing.")
+
+        updated_record = self._request("GET", f"{self.url}/{self.id_pk}")
+        self.user_fk = updated_record.get("user_fk")
+        self.event_fk = updated_record.get("event_fk")
+        self.data = updated_record.get("data")
+        self.drive_url = updated_record.get("drive_url")
+
+        logger.info("Refresh successful: %s", updated_record)
+        return updated_record
+
+    def save(self):
+        payload = self.to_json()
+        if self.id_pk is None:
+            updated_record = self._request("POST", self.url, json=payload)
+            self.id_pk = updated_record.get("id_pk")
+        else:
+            updated_record = self._request("PUT", f"{self.url}/{self.id_pk}", json=payload)
+
+        logger.info("Save successful: %s", updated_record)
+        return updated_record
+
+    def delete(self):
+        if not self.id_pk:
+            raise ValueError("Cannot delete: id_pk is missing.")
+
+        self._request("DELETE", f"{self.url}/{self.id_pk}")
+        self.id_pk = None
+        logger.info("Delete successful.")
+
+    def get_app_email(self):
+        data = self._request("GET", f"{self.url}/app-email")
+        return data.get("email") if data else None
 
     def to_json(self):
         """
@@ -109,172 +172,142 @@ class Forms():
         }
         return form_json
 
-    def save(self):
-        self.json = self.to_json()  # Update the JSON representation before saving
-        try:
-            if self.id_pk is None:
-                # If id_pk is None, it's a new record; use POST to create it
-                response = requests.post(self.url, json=self.json, timeout=120)
-                response.raise_for_status()
-                updated_record = response.json()
-                self.id_pk = updated_record.get("id_pk") # Update the ID here
-                self.json = self.to_json()  # Update the JSON representation with the new ID
-            else:
-                # The json= parameter automatically sets the Content-Type header to application/json
-                # and serializes the Python dictionary into a JSON string
-                response = requests.put(f"{self.url}/{self.id_pk}", json=self.json, timeout=120)
-            
-            # Check if the HTTP status code is 200-299; raises an exception if not
-            response.raise_for_status()
-            
-            updated_record = response.json()
-            print("Update successful:", updated_record)
-            # return updated_record
-            
-        except requests.exceptions.HTTPError as err:
-            print(f"HTTP Error: {err}")
-            # Print the detailed error message returned by FastAPI (e.g., validation errors)
-            print("Details:", response.json())
-        except requests.exceptions.RequestException as err:
-            print(f"Connection Error: {err}")
-
-    def delete(self):
-        """
-        This function will be used to delete the form data from the backend.
-        :return: None
-        """
-        try:
-            response = requests.delete(f"{self.url}/{self.id_pk}", timeout=120)
-            response.raise_for_status()  # Raise an exception for HTTP errors
-            print("Delete successful:", response.json())
-        except requests.exceptions.HTTPError as err:
-            print(f"HTTP Error: {err}")
-            print("Details:", response.json())
-        except requests.exceptions.RequestException as err:
-            print(f"Connection Error: {err}")
-
     def create_participant(self):
         """
-        This function will be used to create a participant associated with this form.
+        Creates or updates participants from the Excel file for this form's event.
+        Returns:
+            list: A list of Participant instances created or updated.
         """
+        if self.event_fk is None:
+            logger.warning("Cannot create participants: event_fk is missing.")
+            return []
+
         table = self.get_all_rows()
-        if self.event_fk == None:
-            return
+        participants = []
+
         for row in table:
-            parametros = {"name": row.get(self.data.get("name")), "email": row.get(self.data.get("email"))}
+            params = {
+                "name": row.get(self.data.get("name")),
+                "email": row.get(self.data.get("email")),
+            }
+            response = self._session.get(
+                f"{self.url}/email_name_search", params=params, timeout=120
+            )
 
-            answer = requests.get(f"{self.url}/email_name_search", params=parametros)
-
-            if answer.status_code == 200:
-                record = answer.json()
-                temp_participant = Participant(
+            if response.status_code == 200:
+                record = response.json()
+                participant = Participant.create(
                     name=record.get("name"),
                     email=record.get("email"),
                     phone=record.get("phone"),
                     id_pk=record.get("id_pk"),
-                    event_fk=self.event_fk
+                    event_fk=self.event_fk,
                 )
-            else:
-                print("No se encontró el participante.")
-                temp_participant = Participant(
+            elif response.status_code == 404:
+                logger.info("Participant not found, creating new record: %s", params)
+                participant = Participant.create(
                     name=row.get(self.data.get("name")),
                     email=row.get(self.data.get("email")),
                     phone=row.get(self.data.get("phone")),
                     id_pk=None,
-                    event_fk=self.event_fk
+                    event_fk=self.event_fk,
                 )
+            else:
+                response.raise_for_status()
 
-    def get_app_email(self):
+            participants.append(participant)
+
+        return participants
+
+    # def get_app_email(self):
+    #     """
+    #     This function will be used to get the email of the app from the backend.
+    #     :return: email of the app.
+    #     """
+    #     try:
+    #         response = requests.get(f"{self.url}/app-email", timeout=120)
+    #         response.raise_for_status()  # Raise an exception for HTTP errors
+    #         app_email = response.json().get("email")
+    #         return app_email
+    #     except requests.exceptions.HTTPError as err:
+    #         print(f"HTTP Error: {err}")
+    #         print("Details:", response.json())
+    #         return None
+    #     except requests.exceptions.RequestException as err:
+    #         print(f"Connection Error: {err}")
+    #         return None
+
+    def _load_workbook(self):
         """
-        This function will be used to get the email of the app from the backend.
-        :return: email of the app.
+        Loads the cached Excel workbook, downloading it first if missing.
+        Raises:
+            ValueError: If id_pk is missing.
+        Returns:
+            openpyxl.workbook.workbook.Workbook: The loaded workbook.
         """
+        if not self.id_pk:
+            raise ValueError("Cannot load workbook: id_pk is missing.")
+
+        path = f"cache/forms_{self.id_pk}.xlsx"
         try:
-            response = requests.get(f"{self.url}/app-email", timeout=120)
-            response.raise_for_status()  # Raise an exception for HTTP errors
-            app_email = response.json().get("email")
-            return app_email
-        except requests.exceptions.HTTPError as err:
-            print(f"HTTP Error: {err}")
-            print("Details:", response.json())
-            return None
-        except requests.exceptions.RequestException as err:
-            print(f"Connection Error: {err}")
-            return None
+            return load_workbook(path, data_only=True)
+        except FileNotFoundError:
+            self.download_excel_from_middleman(save_path=path)
+            return load_workbook(path, data_only=True)
 
     def get_by_name(self, name):
         """
-        This function will be used to get a row from the excel file 
-        by the name of a person.
-        :return: JSON object of the form if found, else None.
+        Retrieves a row from the Excel file based on the name.
+        Args:
+            name (str): The name to search for in the Excel file.
+        Returns:
+            dict: A dictionary representing the row data if found, else None.
         """
+        wb = self._load_workbook()
         try:
-            wb = load_workbook(f"cache/forms_{self.id_pk}.xlsx", data_only=True)
-        except FileNotFoundError:
-            self.download_excel_from_middleman()
-            wb = load_workbook(f"cache/forms_{self.id_pk}.xlsx", data_only=True)
-        except Exception as e:
-            print(f"An error occurred while loading the workbook: {e}")
-            return []
-
-        # Select the active sheet (usually the first one)
-        sheet = wb.active
-        for row in sheet.iter_rows(min_row=2):
-            row_data = {cell.column_letter: cell.value for cell in row}
-            if row_data.get(self.data["name"]) == name:
-                wb.close()
-                return row_data
-        wb.close()
-        return None
+            sheet = wb.active
+            for row in sheet.iter_rows(min_row=2):
+                row_data = {cell.column_letter: cell.value for cell in row}
+                if row_data.get(self.data["name"]) == name:
+                    return row_data
+            return None
+        finally:
+            wb.close()
 
     def get_by_email(self, email):
         """
-        This function will be used to get a row from the excel file 
-        by the email of a person.
-        :return: JSON object of the form if found, else None.
+        Retrieves a row from the Excel file based on the email.
+        Args:
+            email (str): The email to search for in the Excel file.
+        Returns:
+            dict: A dictionary representing the row data if found, else None.
         """
+        wb = self._load_workbook()
         try:
-            wb = load_workbook(f"cache/forms_{self.id_pk}.xlsx", data_only=True)
-        except FileNotFoundError:
-            self.download_excel_from_middleman()
-            wb = load_workbook(f"cache/forms_{self.id_pk}.xlsx", data_only=True)
-        except Exception as e:
-            print(f"An error occurred while loading the workbook: {e}")
-            return []
-
-        # Select the active sheet (usually the first one)
-        sheet = wb.active
-        for row in sheet.iter_rows(min_row=2):
-            row_data = {cell.column_letter: cell.value for cell in row}
-            if row_data.get(self.data["email"]) == email:
-                wb.close()
-                return row_data
-        wb.close()
-        return None
+            sheet = wb.active
+            for row in sheet.iter_rows(min_row=2):
+                row_data = {cell.column_letter: cell.value for cell in row}
+                if row_data.get(self.data["email"]) == email:
+                    return row_data
+            return None
+        finally:
+            wb.close()
 
     def get_all_rows(self):
         """
-        This function will be used to get all the rows from the excel file.
-        :return: List of JSON objects of the forms.
+        Retrieves all rows from the Excel file as a list of dictionaries.
+        Returns:
+            list: A list of dictionaries, each representing a row in the Excel file.
         """
+        wb = self._load_workbook()
         try:
-            wb = load_workbook(f"cache/forms_{self.id_pk}.xlsx", data_only=True)
-        except FileNotFoundError:
-            self.download_excel_from_middleman()
-            wb = load_workbook(f"cache/forms_{self.id_pk}.xlsx", data_only=True)
-        except Exception as e:
-            print(f"An error occurred while loading the workbook: {e}")
-            return []
-
-        # Select the active sheet (usually the first one)
-        sheet = wb.active
-        all_rows = []
-        # Remove values_only=True
-        for row in sheet.iter_rows(min_row=2): 
-            row_data = {cell.column_letter: cell.value for cell in row}
-            all_rows.append(row_data)
-        wb.close()
-        return all_rows
+            sheet = wb.active
+            return [
+                {cell.column_letter: cell.value for cell in row}
+                for row in sheet.iter_rows(min_row=2)
+            ]
+        finally:
+            wb.close()
 
     # def import_data(self):
     #     """
@@ -293,30 +326,35 @@ class Forms():
     #     wb.close()
 
     def download_excel_from_middleman(self, save_path=None):
-        os.makedirs("cache", exist_ok=True) # Create the cache directory if it doesn't exist
+        """
+        Downloads the Excel file from the middleman service and saves it to the 
+        specified path.
+        Args:
+            save_path (str): The path where the downloaded file will be saved.
+        Raises:
+            ValueError: If id_pk is missing and save_path is not provided.
+            requests.exceptions.RequestException: If there's an error during the file download.
+        """
+        os.makedirs("cache", exist_ok=True)
         if save_path is None:
+            if not self.id_pk:
+                raise ValueError("Cannot determine cache filename: id_pk is missing.")
             save_path = f"cache/forms_{self.id_pk}.xlsx"
-        # if os.path.isfile(save_path):
-        #     return  # File already exists, no need to download again
-        
-        middleman_url = self.url.replace("forms", "download-excel")
-        
-        payload = {
-            "link": self.drive_url
-        }
-        
+
+        middleman_url = f"{self.base_url}/download-excel"
+        payload = {"link": self.drive_url}
+
         try:
-            # Stream=True is good practice for downloading files
-            response = requests.post(middleman_url, json=payload, stream=True, timeout=120)
-            response.raise_for_status() # Check for HTTP errors
-            
-            # Write the binary content to a local file
-            with open(save_path, 'wb') as file:
+            response = self._session.post(
+                middleman_url, json=payload, stream=True, timeout=120
+            )
+            response.raise_for_status()
+
+            with open(save_path, "wb") as file:
                 for chunk in response.iter_content(chunk_size=8192):
                     file.write(chunk)
-                    
-            print(f"File successfully downloaded and saved to {save_path}")
-            
-        except requests.exceptions.RequestException as e:
-            print(f"Failed to download the file: {e}")
 
+            logger.info("File successfully downloaded and saved to %s", save_path)
+        except requests.exceptions.RequestException as err:
+            logger.error("Failed to download the file from %s: %s", middleman_url, err)
+            raise
