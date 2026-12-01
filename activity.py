@@ -112,6 +112,13 @@ class Activity:
         return f"{output}\n{capture.get()}"
 
     def refresh(self):
+        """
+        Refreshes the Activity instance with the latest data from the backend.
+        Raises:
+            ValueError: If id_pk is missing.
+        Returns:
+            dict: The updated activity data.
+        """
         if not self.id_pk:
             raise ValueError("Cannot refresh: id_pk is missing.")
 
@@ -123,6 +130,14 @@ class Activity:
         return updated_record
 
     def save(self):
+        """
+        Saves the Activity instance to the backend. If id_pk is None, 
+        it creates a new record.
+        Raises:
+            ValueError: If id_pk is missing.
+        Returns:
+            dict: The updated activity data.
+        """
         payload = self.to_json()
         if self.id_pk is None:
             updated_record = self._request("POST", self.url, json=payload)
@@ -134,6 +149,11 @@ class Activity:
         return updated_record
 
     def delete(self):
+        """
+        Deletes the Activity instance from the backend.
+        Raises:
+            ValueError: If id_pk is missing.
+        """
         if not self.id_pk:
             raise ValueError("Cannot delete: id_pk is missing.")
 
