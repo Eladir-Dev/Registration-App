@@ -11,22 +11,33 @@ Description:
 This script contains the Activity class and its methods to 
 interface with the backend application for the activity table.
 ======================Modification Info==========================
-Last modification date: 20/nov/2026
+Last modification date: 1/dic/2026
 Last modified by: Eduardo J. Matos
 -----------------------------------------------------------------
 Last modifications:
-    * Initial creation based on participant.py structure.
-    * Implemented environment variable for API base URL.
-    * Implemented requests.Session() for connection pooling.
+    * All the print statments were changed to us logging.
+    * A Create method was created for Activity.
+        - This method creates an Activity instance and immediately saves it to the backend.
+    * A helper method (_request) was created.
+        - This method sends an HTTP request, logs errors with response details, 
+          and returns JSON.
+    * Get and Set methods were created for the description attribute.
+    * Save, Refresh, and Delete methods were modified
+        - Now they use the _request method for HTTP requests.
 ================================================================
 """
+import logging
 import os
+from textwrap import dedent
 import requests
 from rich.console import Console
+
+logger = logging.getLogger(__name__)
 
 class Activity:
     # Class-level session shares the TCP connection pool across all instances
     _session = requests.Session()
+    _console = Console(color_system="truecolor")
 
     def __init__(self, area_fk=None, description=None, id_pk=None):
         """
@@ -45,51 +56,91 @@ class Activity:
         # Endpoint URL mapped to the FastAPI backend route
         self.url = f"{base_url}/activities"
         
-        self.json = self.to_json()
-        self.save()
+        # self.json = self.to_json()
+        # self.save()
+    
+    @classmethod
+    def create(cls, **kwargs):
+        """
+        Creates an Activity instance and immediately saves it to the backend.
+        Parameters:
+            **kwargs: Keyword arguments for the Activity constructor.
+        Returns:
+            Activity: The newly created Activity instance.
+        """
+        activity = cls(**kwargs)
+        activity.save()
+        return activity
+
+    def _request(self, method, url, **kwargs):
+        """
+        Sends an HTTP request, logs errors with response details, and returns JSON.
+        Parameters:
+            method (str): The HTTP method (GET, POST, PUT, DELETE).
+            url (str): The URL to send the request to.
+            **kwargs: Additional arguments for the request (e.g., headers, data).
+        Returns:
+            dict: The JSON response from the server or an error message.
+        """
+        kwargs.setdefault("timeout", 120)
+        try:
+            response = self._session.request(method, url, **kwargs)
+            response.raise_for_status()
+            return response.json() if response.content else None
+        except requests.exceptions.HTTPError as err:
+            try:
+                details = err.response.json()
+            except ValueError:
+                details = err.response.text
+            logger.error("HTTP Error on %s %s: %s | Details: %s", method, url, err, details)
+            raise
+        except requests.exceptions.RequestException as err:
+            logger.error("Connection Error on %s %s: %s", method, url, err)
+            raise
 
     def __str__(self):
         """
         Provides a formatted string and JSON output for the console.
         """
-        console = Console(color_system="truecolor")
-        
-        output = f"""id_pk: {self.id_pk}
-        area_fk: {self.area_fk}
-        description: {self.description}"""
-        
-        with console.capture() as capture:
-            console.print_json(data=self.json)
+        output = dedent(f"""\
+            id_pk: {self.id_pk}
+            area_fk: {self.area_fk}
+            description: {self.description}""")
+
+        with self._console.capture() as capture:
+            self._console.print_json(data=self.to_json())
 
         return f"{output}\n{capture.get()}"
 
     def refresh(self):
-        """
-        Updates the local activity data by fetching the latest record from the backend.
-        """
         if not self.id_pk:
-            print("Cannot refresh: id_pk is missing.")
-            return
+            raise ValueError("Cannot refresh: id_pk is missing.")
 
-        try:
-            response = self._session.get(f"{self.url}/{self.id_pk}", timeout=120)
-            response.raise_for_status() 
-            updated_record = response.json() 
-            
-            self.area_fk = updated_record.get("area_fk")
-            self.description = updated_record.get("description")
-            
-            self.json = self.to_json()
-            print("Refresh successful:", updated_record)
-            
-        except requests.exceptions.HTTPError as err:
-            print(f"HTTP Error: {err}")
-            try:
-                print("Details:", response.json())
-            except ValueError:
-                print("Details:", response.text)
-        except requests.exceptions.RequestException as err:
-            print(f"Connection Error: {err}")
+        updated_record = self._request("GET", f"{self.url}/{self.id_pk}")
+        self.area_fk = updated_record.get("area_fk")
+        self.description = updated_record.get("description")
+
+        logger.info("Refresh successful: %s", updated_record)
+        return updated_record
+
+    def save(self):
+        payload = self.to_json()
+        if self.id_pk is None:
+            updated_record = self._request("POST", self.url, json=payload)
+            self.id_pk = updated_record.get("id_pk")
+        else:
+            updated_record = self._request("PUT", f"{self.url}/{self.id_pk}", json=payload)
+
+        logger.info("Save successful: %s", updated_record)
+        return updated_record
+
+    def delete(self):
+        if not self.id_pk:
+            raise ValueError("Cannot delete: id_pk is missing.")
+
+        self._request("DELETE", f"{self.url}/{self.id_pk}")
+        self.id_pk = None
+        logger.info("Delete successful.")
 
     def to_json(self):
         """
@@ -101,54 +152,14 @@ class Activity:
             "description": self.description
         }
 
-    def save(self):
+    def get_description(self):
         """
-        Saves the activity's data to the backend. Creates a new record if id_pk is None,
-        otherwise updates the existing record via PUT.
+        Returns the description of the activity.
         """
-        self.json = self.to_json() 
-        try:
-            if self.id_pk is None:
-                # Create new record
-                response = self._session.post(self.url, json=self.json, timeout=120)
-                response.raise_for_status()
-                updated_record = response.json()
-                self.id_pk = updated_record.get("id_pk") 
-                self.json = self.to_json() 
-            else:
-                # Update existing record
-                response = self._session.put(f"{self.url}/{self.id_pk}", json=self.json, timeout=120)
-                response.raise_for_status()
-                updated_record = response.json()
-            
-            print("Update successful:", updated_record)
-            
-        except requests.exceptions.HTTPError as err:
-            print(f"HTTP Error: {err}")
-            try:
-                print("Details:", response.json())
-            except ValueError:
-                print("Details:", response.text)
-        except requests.exceptions.RequestException as err:
-            print(f"Connection Error: {err}")
+        return self.description
 
-    def delete(self):
+    def set_description(self, description):
         """
-        Deletes the activity data from the backend using its id_pk.
+        Sets the description of the activity.
         """
-        if not self.id_pk:
-            print("Cannot delete: id_pk is missing.")
-            return
-            
-        try:
-            response = self._session.delete(f"{self.url}/{self.id_pk}", timeout=120)
-            response.raise_for_status()
-            print("Delete successful:", response.json())
-        except requests.exceptions.HTTPError as err:
-            print(f"HTTP Error: {err}")
-            try:
-                print("Details:", response.json())
-            except ValueError:
-                print("Details:", response.text)
-        except requests.exceptions.RequestException as err:
-            print(f"Connection Error: {err}")
+        self.description = description
