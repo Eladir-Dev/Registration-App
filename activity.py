@@ -4,8 +4,7 @@ Creation Date: 20/nov/2026
 File: activity.py
 Created by: Eduardo J. Matos
 Contributers:
-- Eduardo J. Matos
-    *
+    * Eduardo J. Matos
 -----------------------------------------------------------------
 Description:
 This script contains the Activity class and its methods to 
