@@ -82,13 +82,20 @@ class Forms():
 
     def _request(self, method, url, **kwargs):
         """
-        Sends an HTTP request, logs errors with response details, and returns JSON.
+        Sends an HTTP request, logs errors with response details, and returns the 
+        parsed JSON.
+
         Parameters:
             method (str): The HTTP method (GET, POST, PUT, DELETE).
             url (str): The URL to send the request to.
-            **kwargs: Additional arguments for the request (e.g., headers, data).
+            **kwargs: Additional arguments for the request (e.g., json, params, headers, timeout).
+
         Returns:
-            dict: The JSON response from the server or an error message.
+            dict | list | None: The parsed JSON response from the server, or None if the response body is empty.
+
+        Raises:
+            requests.exceptions.HTTPError: If the server returns an HTTP error status code.
+            requests.exceptions.RequestException: If a connection or request-level error occurs.
         """
         kwargs.setdefault("timeout", 120)
         try:
@@ -200,6 +207,11 @@ class Forms():
                     name=record.get("name"),
                     email=record.get("email"),
                     phone=record.get("phone"),
+                    user_fk=record.get("user_fk"),
+                    room_fk=record.get("room_fk"),
+                    checkin=record.get("checkin"),
+                    checkout=record.get("checkout"),
+                    extra_info=record.get("extra_info"),
                     id_pk=record.get("id_pk"),
                     event_fk=self.event_fk,
                 )
