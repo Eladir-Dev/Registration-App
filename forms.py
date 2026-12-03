@@ -143,6 +143,9 @@ class Forms():
         return updated_record
 
     def save(self):
+        """
+        Saves the form data to the server.
+        """
         payload = self.to_json()
         if self.id_pk is None:
             updated_record = self._request("POST", self.url, json=payload)
@@ -151,9 +154,12 @@ class Forms():
             updated_record = self._request("PUT", f"{self.url}/{self.id_pk}", json=payload)
 
         logger.info("Save successful: %s", updated_record)
-        return updated_record
+        # return updated_record
 
     def delete(self):
+        """
+        This method deletes the Forms from the backend.
+        """
         if not self.id_pk:
             raise ValueError("Cannot delete: id_pk is missing.")
 
@@ -162,6 +168,10 @@ class Forms():
         logger.info("Delete successful.")
 
     def get_app_email(self):
+        """
+        This method retrieves the email of the app from the backend.
+        :return: email of the app (the email that acceses the google dirive data).
+        """
         data = self._request("GET", f"{self.url}/app-email")
         return data.get("email") if data else None
 
