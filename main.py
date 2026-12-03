@@ -22,4 +22,13 @@ Last modifications:
 """
 #============Imports============#
 
+from pathlib import Path
+import runpy
+import sys
+
 #=========Code Starts===========#
+
+if __name__ == "__main__":
+    gui_src = Path(__file__).resolve().parent / "GUI" / "src"
+    sys.path.insert(0, str(gui_src))
+    runpy.run_path(str(gui_src / "main.py"), run_name="__main__")
