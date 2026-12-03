@@ -6,3 +6,4 @@ customtkinter
 requests
 openpyxl
 rich
+flet
