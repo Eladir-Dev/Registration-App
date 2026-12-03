@@ -10,7 +10,7 @@ Contributers:
 Description:
 This script will be used to handle the forms data and send it to the backend.
 ======================Modification Info==========================
-Last modification date: 1/dic/2026
+Last modification date: 2/dic/2026
 Last modified by: Eduardo J. Matos
 -----------------------------------------------------------------
 Last modifications:
@@ -23,6 +23,8 @@ Last modifications:
         - This method sends an HTTP request, logs errors with response details, 
           and returns JSON.
     * Most of the methods were updated to use the _request method for HTTP requests.
+    * Fixed create_participant
+        - Now it checks for the event_fk when searching for existing participants.
 ================================================================
 """
 import logging
@@ -206,12 +208,14 @@ class Forms():
             params = {
                 "name": row.get(self.data.get("name")),
                 "email": row.get(self.data.get("email")),
-            }
+                "event_fk": self.event_fk,
+            } # event_fk is used to filter participants for the specific event.
             response = self._session.get(
                 f"{self.url}/email_name_search", params=params, timeout=120
             )
 
-            if response.status_code == 200:
+            if response.status_code == 200: # If participant already exists, update it.
+                logger.info("Participant found, updating record: %s", params)
                 record = response.json()
                 participant = Participant.create(
                     name=record.get("name"),
