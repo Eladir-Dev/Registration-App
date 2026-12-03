@@ -1,0 +1,240 @@
+"""TriTerminal's imperative controller and role-protected screen actions."""
+
+import logging
+import flet as ft
+from app_state import AppState
+from application_navigation import NavigationShell
+from views.auth import auth_screen, welcome_screen
+from views.dashboard import dashboard_screen
+from views.events import announcement_detail_screen, announcements_screen, event_detail_screen, events_screen
+from views.participants import confirm_delete, participant_dialog, participants_screen
+from views.sections import attendance_screen, maps_screen, profile_screen, room_screen, settings_screen
+from views.admin_workspace import (
+    admin_dashboard, manage_announcements_screen, manage_attendance_screen,
+    manage_events_screen, manage_rooms_screen, reports_screen,
+)
+from views.components import PAGE_BG
+
+log = logging.getLogger("app.application")
+
+
+class TriTerminalApp(NavigationShell):
+    def __init__(self, page):
+        self.page = page
+        self.data = AppState()
+        page.title = "TriTerminal"
+        page.padding = 0
+        page.bgcolor = PAGE_BG
+        page.theme = ft.Theme(color_scheme_seed=ft.Colors.BLUE_900, use_material3=True)
+
+    def notify(self, message, title="TriTerminal"):
+        self.page.show_dialog(ft.AlertDialog(
+            modal=True, title=ft.Text(title), content=ft.Text(message),
+            actions=[ft.TextButton(content="Done", on_click=lambda: self.page.pop_dialog())],
+        ))
+
+    def set_auth_screen(self, screen):
+        if screen in {"welcome", "participant_login", "admin_login", "register"}:
+            self.data.screen = screen
+            self.render()
+
+    def submit_auth(self, mode, name, email, password, staying_overnight=False, accommodation=""):
+        if mode == "register":
+            error = self.data.register(name, email, password, staying_overnight, accommodation)
+            if error:
+                return error
+            self.data.screen = "participant_login"
+            self.render()
+            self.notify("Your participant account is ready. Please sign in.", "Registration complete")
+            return None
+        role = "admin" if mode == "admin_login" else "participant"
+        result = self.data.login(email, password, role)
+        if result.error:
+            log.info("Mock sign-in denied for requested role %s", role)
+            return result.error
+        log.info("Mock sign-in succeeded for role %s", result.user["role"])
+        self.render()
+        return None
+
+    def navigate(self, screen):
+        if screen == "logout":
+            self.logout()
+            return
+        if not self.data.can_access(screen):
+            admin_only = {
+                "participants", "manage_events", "manage_rooms", "manage_announcements",
+                "manage_attendance", "reports", "admin_settings", "admin_dashboard",
+            }
+            self.notify("Access denied. Administrator privileges required." if screen in admin_only
+                        else "Please log in to continue.", "Access denied")
+            self.data.screen = "admin_dashboard" if self.data.role == "admin" else "dashboard" if self.data.role else "welcome"
+            self.render()
+            return
+        self.data.screen = screen
+        self.data.event_detail = None
+        self.data.announcement_detail = None
+        self.render()
+
+    def logout(self):
+        self.data.logout()
+        self.render()
+
+    def _auth_view(self):
+        mode = self.data.screen
+        if mode == "welcome":
+            content = welcome_screen(
+                lambda: self.set_auth_screen("participant_login"),
+                lambda: self.set_auth_screen("admin_login"),
+                lambda: self.set_auth_screen("register"), self.page.width,
+            )
+        else:
+            content = auth_screen(
+                mode, lambda name, email, password, staying_overnight, accommodation: self.submit_auth(
+                    mode, name, email, password, staying_overnight, accommodation),
+                self.set_auth_screen, self.page.width,
+            )
+        self.page.add(ft.SafeArea(expand=True, content=content))
+
+    def _build_screen(self):
+        screen = self.data.screen
+        if not self.data.can_access(screen):
+            self.data.screen = "admin_dashboard" if self.data.role == "admin" else "dashboard"
+            screen = self.data.screen
+        if screen == "dashboard":
+            room = self.data.participant_room()
+            return dashboard_screen(
+                self.data.events, self.data.announcements, self.navigate,
+                len(self.data.participants), self.data.profile["name"],
+                room["room"] if room else "Unassigned",
+                self.data.attendance.get(self.data.profile["email"].lower(), False),
+            )
+        if screen == "events":
+            return events_screen(self.data.events, self.open_event)
+        if screen == "event_detail" and self.data.event_detail:
+            return event_detail_screen(self.data.event_detail, lambda: self.navigate("events"))
+        if screen == "room":
+            return room_screen(self.data.participant_room())
+        if screen == "attendance":
+            key = self.data.profile["email"].lower()
+            return attendance_screen(self.data.attendance.get(key, False), self.toggle_attendance)
+        if screen == "announcements":
+            return announcements_screen(self.data.announcements, self.open_announcement)
+        if screen == "announcement_detail" and self.data.announcement_detail:
+            return announcement_detail_screen(self.data.announcement_detail, lambda: self.navigate("announcements"))
+        if screen == "maps":
+            return maps_screen()
+        if screen == "profile":
+            profile = self.data.profile
+            record = next((p for p in self.data.participants if p["email"].lower() == profile["email"].lower()), None)
+            registered = [record["event"]] if record and record["event"] != "Not assigned" else []
+            return profile_screen(profile, registered, self.edit_profile,
+                                  lambda: self.navigate("settings"), self.logout)
+        if screen == "settings":
+            return settings_screen(self.data.profile, lambda: None, lambda: self.navigate("profile"))
+        if screen == "admin_dashboard":
+            return admin_dashboard(self.data.events, self.data.participants, self.data.rooms,
+                                   self.data.announcements, self.data.attendance, self.navigate)
+        if screen == "participants":
+            names = [event["name"] for event in self.data.events]
+            return participants_screen(
+                self.data.participants, names,
+                lambda event_names: participant_dialog(self.page, event_names, self.save_participant, participants=self.data.participants),
+                lambda participant: participant_dialog(self.page, names, self.save_participant, participant, self.data.participants),
+                lambda participant: confirm_delete(self.page, participant, self.delete_participant),
+                self.page.width,
+            )
+        if screen == "manage_events":
+            return manage_events_screen(self.data.events, self.page,
+                lambda record: self.save_record("events", record), lambda record: self.delete_record("events", record))
+        if screen == "manage_rooms":
+            return manage_rooms_screen(self.data.rooms, self.page,
+                lambda record: self.save_record("rooms", record), lambda record: self.delete_record("rooms", record))
+        if screen == "manage_announcements":
+            return manage_announcements_screen(self.data.announcements, self.page,
+                lambda record: self.save_record("announcements", record), lambda record: self.delete_record("announcements", record))
+        if screen == "manage_attendance":
+            return manage_attendance_screen(self.data.participants, self.data.attendance, self.toggle_participant_attendance)
+        if screen == "reports":
+            return reports_screen(self.data.participants, self.data.events, self.data.rooms,
+                                  self.data.announcements, self.data.attendance)
+        if screen == "admin_settings":
+            return settings_screen(self.data.profile, lambda: None, lambda: self.navigate("admin_dashboard"))
+        return ft.Text("Screen unavailable")
+
+    def open_event(self, event):
+        self.data.event_detail = event
+        self.data.screen = "event_detail"
+        self.render()
+
+    def open_announcement(self, announcement):
+        self.data.announcement_detail = announcement
+        self.data.screen = "announcement_detail"
+        self.render()
+
+    def toggle_attendance(self):
+        key = self.data.profile["email"].lower()
+        self.data.attendance[key] = not self.data.attendance.get(key, False)
+        self.notify("You are now checked in." if self.data.attendance[key] else "You have checked out successfully.")
+        self.render()
+
+    def toggle_participant_attendance(self, participant):
+        key = participant["email"].lower()
+        self.data.attendance[key] = not self.data.attendance.get(key, False)
+        self.render()
+
+    def save_participant(self, participant):
+        self.data.save_participant(participant)
+        self._sync_room_availability()
+        self.render()
+
+    def delete_participant(self, participant):
+        self.data.delete_participant(participant)
+        self._sync_room_availability()
+        self.render()
+
+    def save_record(self, collection, record):
+        self.data.save_record(collection, record)
+        self.render()
+
+    def delete_record(self, collection, record):
+        if collection == "rooms":
+            for participant in self.data.participants:
+                if participant["room"] == record["room"]:
+                    participant["room"] = "Unassigned"
+        self.data.delete_record(collection, record)
+        self._sync_room_availability()
+        self.render()
+
+    def _sync_room_availability(self):
+        for room in self.data.rooms:
+            count = sum(person["room"] == room["room"] for person in self.data.participants)
+            if count >= room["capacity"]:
+                room["available"] = False
+            elif count == 0:
+                room["available"] = True
+
+    def edit_profile(self):
+        name = ft.TextField(label="Full name", value=self.data.profile["name"], prefix_icon=ft.Icons.PERSON_OUTLINE)
+        email = ft.TextField(label="Email", value=self.data.profile["email"], prefix_icon=ft.Icons.EMAIL_OUTLINED)
+        error = ft.Text("", color=ft.Colors.RED_700, size=13)
+        def save():
+            if len((name.value or "").strip()) < 2 or "@" not in (email.value or ""):
+                error.value = "Enter a name and valid email address."
+                error.update()
+                return
+            self.data.profile["name"] = name.value.strip()
+            self.data.profile["email"] = email.value.strip()
+            if self.data.current_user:
+                self.data.current_user.update(name=name.value.strip(), email=email.value.strip())
+            self.page.pop_dialog()
+            self.render()
+        self.page.show_dialog(ft.AlertDialog(
+            modal=True, title=ft.Text("Edit profile"),
+            content=ft.Column(tight=True, spacing=12, controls=[name, email, error]),
+            actions=[ft.TextButton(content="Cancel", on_click=lambda: self.page.pop_dialog()),
+                     ft.Button(content="Save", on_click=save)],
+        ))
+
+
+def main(page: ft.Page):
+    TriTerminalApp(page).render()
