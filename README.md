@@ -96,8 +96,6 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-On Windows, `activate_env.bat` creates the virtual environment, installs `requirements.txt`, and opens an activated command prompt.
-
 ## Run the Application
 
 With the virtual environment active, run:
