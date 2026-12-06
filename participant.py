@@ -11,13 +11,17 @@ Description:
 This script contains the participant class and its methods to 
 interface with the backend application.
 ======================Modification Info==========================
-Last modification date: 27/nov/2026
+Last modification date: 6/dic/2026
 Last modified by: Eduardo J. Matos
 -----------------------------------------------------------------
 Last modifications:
     * Added checkin and checkout date fields to match main.py.
     * Added helper to serialize date objects to ISO format for JSON.
     * Updated endpoint URL to /participants to match main.py.
+    * Added an API base URL fallback for local development.
+    * Implemented participant existence lookup with handling for not-found responses.
+    * Added POST response format validation before reading the created record ID.
+        - Unexpected response formats are logged as warnings.
 ================================================================
 """
 import os
@@ -60,7 +64,7 @@ class Participant:
         self.extra_info = extra_info
 
         # Pulls the base URL from the environment, defaulting to the Render URL if not found
-        base_url = os.getenv("API_BASE_URL")
+        base_url = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
         self.url = f"{base_url}/participants"
 
         # self.json = self.to_json()
@@ -200,17 +204,31 @@ class Participant:
             "extra_info": self.extra_info,
         }
 
-    def exists(self):
+    def exists(self) -> dict | None:
         """
         This method verifies if the participant has already been created in the data base.
         """
-        pass
+        params = {
+            "name": self.name,
+            "email": self.email,
+            "event_fk": self.event_fk,
+        }
+
+        try:
+            return self._request("GET", self.url, params=params)
+        except requests.exceptions.HTTPError as err:
+            if err.response is not None and err.response.status_code == 404:
+                return None
+            raise
 
     def save(self):
         payload = self.to_json()
         if self.id_pk is None: # TODO: add the exist function.
             updated_record = self._request("POST", self.url, json=payload)
-            self.id_pk = updated_record.get("id_pk")
+            if isinstance(updated_record, dict):
+                self.id_pk = updated_record.get("id_pk")
+            else:
+                logger.warning("Unexpected response format: %s", updated_record)
         else:
             updated_record = self._request("PUT", f"{self.url}/{self.id_pk}", json=payload)
         logger.info("Save successful: %s", updated_record)

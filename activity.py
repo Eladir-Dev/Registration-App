@@ -10,7 +10,7 @@ Description:
 This script contains the Activity class and its methods to 
 interface with the backend application for the activity table.
 ======================Modification Info==========================
-Last modification date: 1/dic/2026
+Last modification date: 6/dic/2026
 Last modified by: Eduardo J. Matos
 -----------------------------------------------------------------
 Last modifications:
@@ -23,6 +23,8 @@ Last modifications:
     * Get and Set methods were created for the description attribute.
     * Save, Refresh, and Delete methods were modified
         - Now they use the _request method for HTTP requests.
+    * Added POST response format validation before reading the created record ID.
+        - Unexpected response formats are logged as warnings.
 ================================================================
 """
 import logging
@@ -141,7 +143,10 @@ class Activity:
         payload = self.to_json()
         if self.id_pk is None:
             updated_record = self._request("POST", self.url, json=payload)
-            self.id_pk = updated_record.get("id_pk")
+            if isinstance(updated_record, dict):
+                self.id_pk = updated_record.get("id_pk")
+            else:
+                logger.warning("Unexpected response format: %s", updated_record)
         else:
             updated_record = self._request("PUT", f"{self.url}/{self.id_pk}", json=payload)
 

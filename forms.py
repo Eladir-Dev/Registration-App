@@ -10,7 +10,7 @@ Contributers:
 Description:
 This script will be used to handle the forms data and send it to the backend.
 ======================Modification Info==========================
-Last modification date: 2/dic/2026
+Last modification date: 6/dic/2026
 Last modified by: Eduardo J. Matos
 -----------------------------------------------------------------
 Last modifications:
@@ -25,10 +25,16 @@ Last modifications:
     * Most of the methods were updated to use the _request method for HTTP requests.
     * Fixed create_participant
         - Now it checks for the event_fk when searching for existing participants.
+    * Added POST response format validation before reading the created record ID.
+        - Unexpected response formats are logged as warnings.
+    * Updated workbook cache paths to be relative to forms.py.
+        - The cache directory is created before saving downloaded workbooks.
+    * save() now returns the backend response.
 ================================================================
 """
 import logging
 import os
+from pathlib import Path
 from textwrap import dedent
 import requests
 from openpyxl import load_workbook
@@ -36,6 +42,7 @@ from rich.console import Console
 from participant import Participant
 
 logger = logging.getLogger(__name__)
+CACHE_DIR = Path(__file__).resolve().parent / "cache"
 
 """
 data format:
@@ -151,12 +158,15 @@ class Forms():
         payload = self.to_json()
         if self.id_pk is None:
             updated_record = self._request("POST", self.url, json=payload)
-            self.id_pk = updated_record.get("id_pk")
+            if isinstance(updated_record, dict):
+                self.id_pk = updated_record.get("id_pk")
+            else:
+                logger.warning("Unexpected response format: %s", updated_record)
         else:
             updated_record = self._request("PUT", f"{self.url}/{self.id_pk}", json=payload)
 
         logger.info("Save successful: %s", updated_record)
-        # return updated_record
+        return updated_record
 
     def delete(self):
         """
@@ -274,7 +284,7 @@ class Forms():
         if not self.id_pk:
             raise ValueError("Cannot load workbook: id_pk is missing.")
 
-        path = f"cache/forms_{self.id_pk}.xlsx"
+        path = CACHE_DIR / f"forms_{self.id_pk}.xlsx"
         try:
             return load_workbook(path, data_only=True)
         except FileNotFoundError:
@@ -361,11 +371,13 @@ class Forms():
             ValueError: If id_pk is missing and save_path is not provided.
             requests.exceptions.RequestException: If there's an error during the file download.
         """
-        os.makedirs("cache", exist_ok=True)
         if save_path is None:
             if not self.id_pk:
                 raise ValueError("Cannot determine cache filename: id_pk is missing.")
-            save_path = f"cache/forms_{self.id_pk}.xlsx"
+            save_path = CACHE_DIR / f"forms_{self.id_pk}.xlsx"
+
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
 
         middleman_url = f"{self.base_url}/download-excel"
         payload = {"link": self.drive_url}
@@ -376,7 +388,7 @@ class Forms():
             )
             response.raise_for_status()
 
-            with open(save_path, "wb") as file:
+            with save_path.open("wb") as file:
                 for chunk in response.iter_content(chunk_size=8192):
                     file.write(chunk)
 
