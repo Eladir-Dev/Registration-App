@@ -237,3 +237,6 @@ code_review.txt
 
 SECURITY_AUDIT.txt
 SECURITY-REVIEW.md
+
+# Generated Python audit report
+Documentation/Python_Audit_Report.pdf
