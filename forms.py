@@ -21,6 +21,7 @@ Last modifications:
     * save() returns the backend response.
 ================================================================
 """
+import hashlib
 import logging
 import os
 from pathlib import Path
@@ -237,6 +238,8 @@ class Forms():
                     id_pk=record.get("id_pk"),
                     event_fk=self.event_fk,
                 )
+                participants.append(participant)
+                # participant.save()  # Save the updated participant
             elif response.status_code == 404:
                 logger.info("Participant not found, creating new record: %s", params)
                 participant = Participant.create(
@@ -246,14 +249,13 @@ class Forms():
                     id_pk=None,
                     event_fk=self.event_fk,
                 )
+                participants.append(participant)
             else:
                 response.raise_for_status()
                 raise RuntimeError(
                     "Unexpected HTTP status code "
                     f"{response.status_code} during participant lookup."
                 )
-
-            participants.append(participant)
 
         return participants
 
@@ -275,27 +277,30 @@ class Forms():
     #         print(f"Connection Error: {err}")
     #         return None
 
-    def _load_workbook(self):
-        """
-        Loads the cached Excel workbook, downloading it first if missing.
-        Raises:
-            ValueError: If id_pk is missing.
-        Returns:
-            openpyxl.workbook.workbook.Workbook: The loaded workbook.
-        """
-        if not self.id_pk:
-            raise ValueError("Cannot load workbook: id_pk is missing.")
+    # def _load_workbook(self):
+    #     """
+    #     Loads the cached Excel workbook, downloading it first if missing.
+    #     Raises:
+    #         ValueError: If id_pk is missing.
+    #     Returns:
+    #         openpyxl.workbook.workbook.Workbook: The loaded workbook.
+    #     """
+    #     if not self.id_pk:
+    #         raise ValueError("Cannot load workbook: id_pk is missing.")
 
-        path = CACHE_DIR / f"forms_{self.id_pk}.xlsx"
-        try:
-            return load_workbook(path, data_only=True)
-        except FileNotFoundError:
-            pass
-        except (BadZipFile, InvalidFileException) as err:
-            logger.warning("Cached workbook is invalid and will be downloaded again: %s", err)
+    #     path = CACHE_DIR / f"forms_{self.id_pk}.xlsx"
+    #     try:
+    #         if self.cache_up_to_date():
+    #             logger.info("Using cached workbook at %s", path)
+    #             return load_workbook(path, data_only=True)
+    #         pass
+    #     except FileNotFoundError:
+    #         pass
+    #     except (BadZipFile, InvalidFileException) as err:
+    #         logger.warning("Cached workbook is invalid and will be downloaded again: %s", err)
 
-        self.download_excel_from_middleman(save_path=path)
-        return load_workbook(path, data_only=True)
+    #     self.download_excel_from_middleman(save_path=path)
+    #     return load_workbook(path, data_only=True)
 
     def get_by_name(self, name):
         """
@@ -367,12 +372,61 @@ class Forms():
 
     #     wb.close()
 
-    def download_excel_from_middleman(self, save_path=None):
+    def _version_path(self, workbook_path):
+        return Path(workbook_path).with_suffix(".version")
+
+    def _get_remote_version_token(self):
         """
-        Downloads the Excel file from the middleman service and saves it to the 
-        specified path.
+        Fetches the lightweight version token for the Drive file from the middleman.
+        """
+        metadata = self._request(
+            "POST",
+            f"{self.base_url}/excel-metadata",
+            json={"link": self.drive_url},
+        )
+        if not isinstance(metadata, dict) or not metadata.get("version_token"):
+            raise RuntimeError(
+                "Middleman /excel-metadata response did not include a valid version_token."
+            )
+        return str(metadata["version_token"])
+
+    def _load_workbook(self):
+        """
+        Loads the cached Excel workbook, downloading it first if missing, stale, or invalid.
+        Raises:
+            ValueError: If id_pk is missing.
+        Returns:
+            openpyxl.workbook.workbook.Workbook: The loaded workbook.
+        """
+        if not self.id_pk:
+            raise ValueError("Cannot load workbook: id_pk is missing.")
+
+        path = CACHE_DIR / f"forms_{self.id_pk}.xlsx"
+        version_path = self._version_path(path)
+        remote_token = self._get_remote_version_token()
+
+        try:
+            if path.is_file() and version_path.is_file():
+                cached_token = version_path.read_text(encoding="utf-8").strip()
+                if cached_token == remote_token:
+                    logger.info("Using cached workbook at %s", path)
+                    return load_workbook(path, data_only=True)
+        except (BadZipFile, InvalidFileException) as err:
+            logger.warning(
+                "Cached workbook is invalid and will be downloaded again: %s", err
+            )
+            version_path.unlink(missing_ok=True)
+
+        self.download_excel_from_middleman(save_path=path, version_token=remote_token)
+        return load_workbook(path, data_only=True)
+
+    def download_excel_from_middleman(self, save_path=None, version_token=None):
+        """
+        Downloads the Excel file from the middleman service, validates it,
+        atomically moves it into place, and records its version token.
         Args:
-            save_path (str): The path where the downloaded file will be saved.
+            save_path (str | Path | None): The path where the downloaded file will be saved.
+            version_token (str | None): Optional pre-fetched version token to save alongside the cache.
         Raises:
             ValueError: If id_pk is missing and save_path is not provided.
             requests.exceptions.RequestException: If there's an error during the file download.
@@ -388,12 +442,14 @@ class Forms():
         middleman_url = f"{self.base_url}/download-excel"
         payload = {"link": self.drive_url}
         temporary_path = None
+        response_token = None
 
         try:
             with self._session.post(
                 middleman_url, json=payload, stream=True, timeout=120
             ) as response:
                 response.raise_for_status()
+                response_token = response.headers.get("X-Excel-Version")
 
                 with NamedTemporaryFile(
                     mode="wb",
@@ -412,6 +468,9 @@ class Forms():
             os.replace(temporary_path, save_path)
             temporary_path = None
 
+            token_to_save = response_token or version_token or self._get_remote_version_token()
+            self._version_path(save_path).write_text(token_to_save, encoding="utf-8")
+
             logger.info("File successfully downloaded and saved to %s", save_path)
         except requests.exceptions.RequestException as err:
             logger.error("Failed to download the file from %s: %s", middleman_url, err)
@@ -426,3 +485,21 @@ class Forms():
                         temporary_path,
                         exc_info=True,
                     )
+
+    def cache_up_to_date(self):
+        """
+        Compare the locally saved version token against the middleman's current token.
+
+        Returns:
+            bool: False if the cache or version file is missing, or if the tokens differ.
+        """
+        if not self.id_pk:
+            return False
+
+        cache_path = CACHE_DIR / f"forms_{self.id_pk}.xlsx"
+        version_path = self._version_path(cache_path)
+        if not cache_path.is_file() or not version_path.is_file():
+            return False
+
+        cached_token = version_path.read_text(encoding="utf-8").strip()
+        return cached_token == self._get_remote_version_token()
