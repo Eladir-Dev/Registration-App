@@ -9,13 +9,12 @@ Contributers:
 Description:
 This script will be used to handle the events data and send it to the backend.
 ======================Modification Info==========================
-Last modification date: 6/dic/2026
+Last modification date: 7/dic/2026
 Last modified by: Eduardo J. Matos
 -----------------------------------------------------------------
 Last modifications:
-    * events.py was created.
-    * Added POST response format validation before reading the created record ID.
-        - Unexpected response formats are logged as warnings.
+    * Create operations require a JSON record containing the generated ID.
+    * Invalid or empty create responses raise an error rather than logging a successful save.
 ================================================================
 """
 
@@ -161,10 +160,12 @@ class Events:
         payload = self.to_json()
         if self.id_pk is None:
             updated_record = self._request("POST", self.url, json=payload)
-            if isinstance(updated_record, dict):
-                self.id_pk = updated_record.get("id_pk")
-            else:
-                logger.warning("Unexpected response format: %s", updated_record)
+            if not isinstance(updated_record, dict) or updated_record.get("id_pk") is None:
+                raise RuntimeError(
+                    "The backend did not return a created event record with an ID. "
+                    "The create request may have succeeded; reconcile it before retrying."
+                )
+            self.id_pk = updated_record["id_pk"]
         else:
             updated_record = self._request("PUT", f"{self.url}/{self.id_pk}", json=payload)
 

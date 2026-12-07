@@ -10,34 +10,26 @@ Contributers:
 Description:
 This script will be used to handle the forms data and send it to the backend.
 ======================Modification Info==========================
-Last modification date: 6/dic/2026
+Last modification date: 7/dic/2026
 Last modified by: Eduardo J. Matos
 -----------------------------------------------------------------
 Last modifications:
-    * Updated Imports and Class-Level Attributes.
-        - _session and _console are now initialized as class-level attributes.
-    * Create method added.
-        - This method allows for the creation of a Forms instance and 
-          immediately saves it to the backend. Save no longer hapens in the constructor.
-    * A helper method (_request) was created.
-        - This method sends an HTTP request, logs errors with response details, 
-          and returns JSON.
-    * Most of the methods were updated to use the _request method for HTTP requests.
-    * Fixed create_participant
-        - Now it checks for the event_fk when searching for existing participants.
-    * Added POST response format validation before reading the created record ID.
-        - Unexpected response formats are logged as warnings.
-    * Updated workbook cache paths to be relative to forms.py.
-        - The cache directory is created before saving downloaded workbooks.
-    * save() now returns the backend response.
+    * Create operations require a JSON record containing the generated ID.
+    * Participant imports reject unexpected lookup statuses and invalid response payloads.
+    * Workbook downloads are staged in a temporary file, validated, and atomically moved into cache.
+    * Invalid cached workbooks are downloaded again; cache paths are anchored beside forms.py.
+    * save() returns the backend response.
 ================================================================
 """
 import logging
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from textwrap import dedent
+from zipfile import BadZipFile
 import requests
 from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 from rich.console import Console
 from participant import Participant
 
@@ -158,10 +150,12 @@ class Forms():
         payload = self.to_json()
         if self.id_pk is None:
             updated_record = self._request("POST", self.url, json=payload)
-            if isinstance(updated_record, dict):
-                self.id_pk = updated_record.get("id_pk")
-            else:
-                logger.warning("Unexpected response format: %s", updated_record)
+            if not isinstance(updated_record, dict) or updated_record.get("id_pk") is None:
+                raise RuntimeError(
+                    "The backend did not return a created form record with an ID. "
+                    "The create request may have succeeded; reconcile it before retrying."
+                )
+            self.id_pk = updated_record["id_pk"]
         else:
             updated_record = self._request("PUT", f"{self.url}/{self.id_pk}", json=payload)
 
@@ -227,6 +221,10 @@ class Forms():
             if response.status_code == 200: # If participant already exists, update it.
                 logger.info("Participant found, updating record: %s", params)
                 record = response.json()
+                if not isinstance(record, dict):
+                    raise ValueError(
+                        "Participant lookup returned an invalid response format."
+                    )
                 participant = Participant.create(
                     name=record.get("name"),
                     email=record.get("email"),
@@ -250,6 +248,10 @@ class Forms():
                 )
             else:
                 response.raise_for_status()
+                raise RuntimeError(
+                    "Unexpected HTTP status code "
+                    f"{response.status_code} during participant lookup."
+                )
 
             participants.append(participant)
 
@@ -288,8 +290,12 @@ class Forms():
         try:
             return load_workbook(path, data_only=True)
         except FileNotFoundError:
-            self.download_excel_from_middleman(save_path=path)
-            return load_workbook(path, data_only=True)
+            pass
+        except (BadZipFile, InvalidFileException) as err:
+            logger.warning("Cached workbook is invalid and will be downloaded again: %s", err)
+
+        self.download_excel_from_middleman(save_path=path)
+        return load_workbook(path, data_only=True)
 
     def get_by_name(self, name):
         """
@@ -381,18 +387,42 @@ class Forms():
 
         middleman_url = f"{self.base_url}/download-excel"
         payload = {"link": self.drive_url}
+        temporary_path = None
 
         try:
-            response = self._session.post(
+            with self._session.post(
                 middleman_url, json=payload, stream=True, timeout=120
-            )
-            response.raise_for_status()
+            ) as response:
+                response.raise_for_status()
 
-            with save_path.open("wb") as file:
-                for chunk in response.iter_content(chunk_size=8192):
-                    file.write(chunk)
+                with NamedTemporaryFile(
+                    mode="wb",
+                    dir=save_path.parent,
+                    prefix=f".{save_path.stem}.",
+                    suffix=save_path.suffix,
+                    delete=False,
+                ) as file:
+                    temporary_path = Path(file.name)
+                    for chunk in response.iter_content(chunk_size=8192):
+                        if chunk:
+                            file.write(chunk)
+
+            workbook = load_workbook(temporary_path, data_only=True, read_only=True)
+            workbook.close()
+            os.replace(temporary_path, save_path)
+            temporary_path = None
 
             logger.info("File successfully downloaded and saved to %s", save_path)
         except requests.exceptions.RequestException as err:
             logger.error("Failed to download the file from %s: %s", middleman_url, err)
             raise
+        finally:
+            if temporary_path is not None:
+                try:
+                    temporary_path.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning(
+                        "Could not remove temporary workbook file %s",
+                        temporary_path,
+                        exc_info=True,
+                    )

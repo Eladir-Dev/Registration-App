@@ -240,3 +240,7 @@ SECURITY-REVIEW.md
 
 # Generated Python audit report
 Documentation/Python_Audit_Report.pdf
+Documentation/Python_Audit_Report_2.pdf
+
+# Local test folder
+tests/

@@ -10,21 +10,12 @@ Description:
 This script contains the Activity class and its methods to 
 interface with the backend application for the activity table.
 ======================Modification Info==========================
-Last modification date: 6/dic/2026
+Last modification date: 7/dic/2026
 Last modified by: Eduardo J. Matos
 -----------------------------------------------------------------
 Last modifications:
-    * All the print statments were changed to us logging.
-    * A Create method was created for Activity.
-        - This method creates an Activity instance and immediately saves it to the backend.
-    * A helper method (_request) was created.
-        - This method sends an HTTP request, logs errors with response details, 
-          and returns JSON.
-    * Get and Set methods were created for the description attribute.
-    * Save, Refresh, and Delete methods were modified
-        - Now they use the _request method for HTTP requests.
-    * Added POST response format validation before reading the created record ID.
-        - Unexpected response formats are logged as warnings.
+    * Create operations require a JSON record containing the generated ID.
+    * Invalid or empty create responses raise an error rather than logging a successful save.
 ================================================================
 """
 import logging
@@ -143,10 +134,12 @@ class Activity:
         payload = self.to_json()
         if self.id_pk is None:
             updated_record = self._request("POST", self.url, json=payload)
-            if isinstance(updated_record, dict):
-                self.id_pk = updated_record.get("id_pk")
-            else:
-                logger.warning("Unexpected response format: %s", updated_record)
+            if not isinstance(updated_record, dict) or updated_record.get("id_pk") is None:
+                raise RuntimeError(
+                    "The backend did not return a created activity record with an ID. "
+                    "The create request may have succeeded; reconcile it before retrying."
+                )
+            self.id_pk = updated_record["id_pk"]
         else:
             updated_record = self._request("PUT", f"{self.url}/{self.id_pk}", json=payload)
 
