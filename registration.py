@@ -1,4 +1,3 @@
-
 """
 ======================General descriptions======================
 Creation Date: 03/dec/2026
@@ -16,14 +15,13 @@ or email and register their check-in and check-out.
 Search functions retrieve participant records from the
 backend and return sorted lists of Participant objects.
 ======================Modification Info==========================
-Last modification date: 03/dec/2026
+Last modification date: 06/dec/2026
 Last modified by: Bryan Rivera Rivera
 -----------------------------------------------------------------
 Last modifications:
-    * Implemented participant search by name.
-    * Implemented participant search by email.
-    * Implemented alphabetical sorting of search results.
-    * Integrated existing Participant attendance methods.
+    * Added a default localhost API URL.
+    * Normalized the API base URL.
+    * Simplified participant endpoint construction.
 ================================================================
 """
 
@@ -36,7 +34,11 @@ from participant import Participant
 
 # ==================== Configuration ==================== #
 
-BASE_URL = os.getenv("API_BASE_URL")
+# Retrieve the backend URL from the environment.
+# Default to localhost if no URL is configured.
+BASE_URL = (
+    os.getenv("API_BASE_URL") or "http://localhost:8000"
+).rstrip("/")
 
 # Shared HTTP session for connection pooling.
 _session = requests.Session()
@@ -54,10 +56,8 @@ def _get_participants():
         If the HTTP request fails.
     """
 
-    if not BASE_URL:
-        raise ValueError("API_BASE_URL is not configured.")
-
-    url = f"{BASE_URL.rstrip('/')}/participants"
+    # Construct the participant API endpoint.
+    url = f"{BASE_URL}/participants"
 
     # Retrieve participant records from the backend.
     response = _session.get(url, timeout=120)
@@ -182,6 +182,7 @@ def check_in(participant: Participant) -> bool:
         raise ValueError("Participant ID is required.")
 
     try:
+
         # Retrieve the latest participant information.
         participant.refresh()
 
@@ -218,6 +219,7 @@ def check_out(participant: Participant) -> bool:
         raise ValueError("Participant ID is required.")
 
     try:
+
         # Retrieve the latest participant information.
         participant.refresh()
 
