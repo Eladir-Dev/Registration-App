@@ -1,144 +1,129 @@
-# TriTerminal / Registration-App
+# TriTerminal
 
-**Universidad de Puerto Rico en Bayamon (UPRB)**  
-**Departamento de Ciencias de Computos**  
-**Curso:** SICI-4430-VH1 Gerencia de Proyectos de Sistemas de Informacion  
-**Semestre:** C61
+- **Universidad:** Universidad de Puerto Rico en Bayamón (UPRB)
+- **Departamento:** Ciencias de Cómputos
+- **Curso:** SICI-4430-VH1 — Gerencia de Proyectos de Sistemas de Información
+- **Semestre:** C61
 
-TriTerminal is an event registration and operations application developed as a class project. It provides participant and administrator workspaces for managing events, registrations, attendance, accommodations, announcements, and operational reports.
+TriTerminal es una aplicación para el registro y las operaciones de eventos. Incluye espacios para participantes y administradores, con datos de demostración locales e integración de lectura con una API para consultar eventos.
 
-The current implementation is a Flet UI prototype. Authentication, application records, and changes made during a session are stored in memory and reset when the application is restarted.
+## Funcionalidades
 
-## Features
+### Participantes
 
-### Participant workspace
+- Crear una cuenta e iniciar sesión.
+- Consultar eventos, detalles y anuncios.
+- Registrar asistencia y consultar información de alojamiento.
+- Ver información del lugar y actualizar el perfil.
 
-- Register a participant account or sign in with a demo account.
-- View the event schedule and event details.
-- Read announcements and updates.
-- Check in or check out for an event.
-- View room and accommodation information.
-- Review venue locations and event-map information.
-- Manage profile and session settings.
+### Administración
 
-### Administrator workspace
+- Consultar el panel de operaciones y los informes de la sesión.
+- Administrar participantes, habitaciones, actividades y anuncios.
+- Registrar la asistencia de participantes.
+- Consultar los eventos disponibles desde la API.
 
-- View operations statistics on the administrator dashboard.
-- Add, search, edit, and delete participants.
-- Create and manage event records.
-- Create and manage room assignments and capacity information.
-- Publish and update announcements.
-- Check participants in or out.
-- Review participant, event, room, announcement, and attendance summaries.
+## Tecnología y estructura
 
-## Technology
-
-- **Language:** Python 3.12+
-- **Desktop and web UI:** Flet
-- **Additional dependencies:** requests, openpyxl, and rich
-- **Current data layer:** In-memory prototype state
-
-The Flet application is located in `GUI/src`, while `main.py` is the repository entry point.
-
-## Project Structure
+- **Lenguaje:** Python 3.12 o posterior.
+- **Interfaz:** Flet.
+- **Dependencias:** Flet, httpx2, requests, openpyxl y rich.
+- **Datos:** cuentas locales en las preferencias de Flet; los cambios operacionales se conservan en memoria durante la sesión.
 
 ```text
 Registration-App/
-├── main.py                 # Application entry point
-├── requirements.txt        # Python dependencies
-├── activate_env.bat        # Windows virtual-environment setup helper
-├── GUI/
-│   ├── pyproject.toml      # Flet project configuration
+├── run_main.py
+├── requirements.txt
+├── Code/
+│   ├── pyproject.toml
 │   └── src/
-│       ├── main.py         # Flet entry point
-│       ├── application.py  # Application controller
-│       ├── app_state.py    # In-memory application state
-│       ├── auth_service.py # Demo authentication service
-│       ├── data.py         # Seed events, rooms, and participants
-│       └── views/          # Participant and administrator screens
+│       ├── main.py
+│       ├── application.py
+│       ├── application_navigation.py
+│       ├── app_state.py
+│       ├── auth_service.py
+│       ├── data.py
+│       ├── backend/
+│       ├── views/
+│       └── assets/
 └── Documentation/
-    ├── Diagrams/           # UML and entity relationship diagrams
-    └── Latex_files/        # Project reports and presentations
+    ├── Diagrams/
+    └── Latex_files/
 ```
 
-## Requirements
+`run_main.py` inicia la aplicación desde `Code/src`. `Code/pyproject.toml` define la configuración de Flet y sus dependencias de desarrollo.
 
-- Python 3.12 or newer
-- Windows, macOS, or Linux
-- Internet access only if needed to install Python packages
+## Requisitos
 
-## Installation
+- Python 3.12 o posterior y pip.
+- Una API disponible para consultar eventos.
+- Para generar la aplicación Android: Flet CLI, Java JDK y Android SDK configurados.
+- Windows, macOS o Linux para desarrollo.
 
-From the repository root:
+## Instalación y ejecución
+
+Desde la raíz del repositorio, instala las dependencias en tu entorno de Python:
 
 ```bash
-python -m venv .venv
+python -m pip install -r requirements.txt
+python -m pip install flet-cli
 ```
 
-Activate the environment:
+Configura `API_BASE_URL` con la dirección base de la API antes de iniciar la aplicación. Por ejemplo:
 
-**Windows**
+**Windows PowerShell**
 
-```bat
-.venv\Scripts\activate
+```powershell
+$env:API_BASE_URL = "http://localhost:8000"
+python run_main.py
 ```
 
 **macOS/Linux**
 
 ```bash
-source .venv/bin/activate
+export API_BASE_URL="http://localhost:8000"
+python run_main.py
 ```
 
-Install the dependencies:
+La aplicación consulta los eventos mediante `GET /events`. Si la API no está disponible, la interfaz muestra un error y permite reintentar.
+
+## Generar la aplicación Android
+
+Instala y configura Java JDK y Android SDK en el equipo, además de las dependencias anteriores. Desde la raíz del repositorio, ejecuta:
 
 ```bash
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+flet build apk Code/src --module-name main -o artifacts/android-apk
 ```
 
-## Run the Application
+Flet compila la aplicación y coloca el APK generado en `artifacts/android-apk`. La primera compilación puede requerir conexión a Internet para descargar componentes de la plataforma.
 
-With the virtual environment active, run:
+## Cuentas de demostración
 
-```bash
-python main.py
-```
-
-You can also run the Flet entry point directly:
-
-```bash
-python GUI/src/main.py
-```
-
-## Demo Accounts
-
-Use these accounts to explore the role-specific workspaces:
-
-| Role | Email | Password |
+| Rol | Correo | Contraseña |
 |---|---|---|
-| Administrator | `admin@triterminal.test` | `Admin123!` |
-| Participant | `alex.morgan@example.com` | `Participant123!` |
+| Administrador | `admin@triterminal.test` | `Admin123!` |
+| Participante | `participant@triterminal.test` | `User123!` |
 
-Newly registered accounts receive the participant role. Registration and account changes are kept only for the current application session.
+Las cuentas nuevas reciben el rol de participante. La autenticación local y las credenciales de demostración son solo para desarrollo; no sustituyen la autenticación y autorización del servidor en producción.
 
-## Prototype Limitations
+## Datos y limitaciones
 
-- Data is not persisted to a database or external service.
-- Demo authentication does not use secure password hashing or server-side authorization.
-- The event map is currently a venue-information placeholder.
-- Changes made through the interface are reset when the app closes.
+- Las cuentas locales se conservan en las preferencias de Flet. Los cambios operacionales de participantes, habitaciones, actividades, anuncios y asistencia se mantienen en memoria y se pierden al cerrar la aplicación.
+- Los eventos se consultan desde la API, pero su administración desde la interfaz es de solo lectura.
+- La consulta de formularios en vivo está deshabilitada hasta que el servidor verifique la autorización administrativa.
+- Para producción se requiere autenticación y autorización verificadas por el servidor, además de almacenamiento persistente.
 
-Before production use, authentication and data operations should be moved to a secure backend with persistent storage and authorization enforced on every protected request.
+## Equipo
 
-## Team
+| Integrante | Puesto | Correo | GitHub |
+|---|---|---|---|
+| Eduardo J. Matos Perez | Programador | [ejmatosperez@gmail.com](mailto:ejmatosperez@gmail.com) | [@Eladir-Dev](https://github.com/Eladir-Dev) |
+| Christian Pagan Calder | Líder de equipo | [Christian.pagan9@upr.edu](mailto:Christian.pagan9@upr.edu) | Pendiente de confirmar |
+| Bryan Rivera Rivera | Analista de sistemas | [bryanriver420@gmail.com](mailto:bryanriver420@gmail.com) | [@Embher-dev](https://github.com/Embher-dev) |
+| Andres Arocho Nunez | Retriever | [andres.arocho5@upr.edu](mailto:andres.arocho5@upr.edu) | [@StevenUlion](https://github.com/StevenUlion) |
 
-- Eduardo J. Matos Perez - Programmer
-- Christian Pagan Calder - Team Leader
-- Bryan Rivera Rivera - Systems Analyst
-- Andres Arocho Nunez - Retriever
+## Documentación
 
-## Documentation
-
-- [System design diagrams](Documentation/Diagrams)
-- [Project development phases](Documentation/Latex_files/Fases_of_work)
-- [Versions and functionality reports](Documentation/Latex_files/Versiones_y_Funcionalidades)
+- [Diagramas del sistema](Documentation/Diagrams)
+- [Fases de desarrollo](Documentation/Latex_files/Fases_of_work)
+- [Versiones y funcionalidades](Documentation/Latex_files/Versiones_y_Funcionalidades)
