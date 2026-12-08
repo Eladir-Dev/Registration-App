@@ -1,0 +1,254 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{hyperref}
+\usepackage{enumitem}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    urlcolor=blue,
+    pdftitle={TriTerminal Beginner Installation Manual},
+    pdfauthor={TriTerminal Project}
+}
+
+\lstdefinestyle{commands}{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    frame=single,
+    backgroundcolor=\color{gray!8},
+    keepspaces=true,
+    showstringspaces=false,
+    columns=fullflexible
+}
+
+\title{TriTerminal\\Installation and Android APK Build Manual}
+\author{TriTerminal Project}
+\date{\today}
+
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    \vspace*{1cm}
+    \includegraphics[width=0.55\textwidth,height=0.38\textheight,keepaspectratio]{images/TriTerminal_Logo.jpeg}
+    \vfill
+    {\Huge\bfseries TriTerminal\par}
+    \vspace{0.5cm}
+    {\LARGE Beginner Installation and Android APK Build Manual\par}
+    \vspace{0.5cm}
+    {\large Windows, macOS, and Linux\par}
+    \vfill
+    {\large \today\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+\section{Purpose and Before You Start}
+This manual walks you step by step through downloading the TriTerminal source code, setting up the required tools, building an Android application package (APK), and installing it on an Android phone or tablet.
+
+\textbf{What you need before starting:}
+\begin{itemize}[nosep]
+    \item A computer running Windows, macOS, or Linux.
+    \item A stable Internet connection (the first build downloads several hundred megabytes of Android tools).
+    \item About 20--30 minutes for the first-time setup.
+\end{itemize}
+
+\textbf{Tip for beginners:} Copy and paste commands one line at a time, pressing \textbf{Enter} after each line. Keep the same terminal window open until the build finishes.
+
+\section{Step 1: Install Required Software}
+Install the following four programs before running any commands:
+
+\begin{enumerate}
+    \item \textbf{Git} (downloads the project code):\\
+    Download from \url{https://git-scm.com/downloads} and install using the default options.
+
+    \item \textbf{Python 3.12 or later} (runs the build tools):\\
+    Download from \url{https://www.python.org/downloads/}.\\
+    \textit{Windows users:} On the very first screen of the Python installer, check the box that says \textbf{``Add python.exe to PATH''} before clicking \textbf{Install Now}.
+
+    \item \textbf{Java Development Kit (JDK) 17} (required by Android build tools):\\
+    Download OpenJDK 17 (Eclipse Temurin) from \url{https://adoptium.net/} and install using the default options.
+
+    \item \textbf{Android Studio} (provides the Android SDK needed to package the APK):\\
+    Download from \url{https://developer.android.com/studio} and complete the initial setup wizard.
+\end{enumerate}
+
+\section{Step 2: Configure Android Studio}
+After installing Android Studio, install the command-line tools so your terminal can build APKs:
+\begin{enumerate}
+    \item Open \textbf{Android Studio}.
+    \item Open \textbf{Settings} (on macOS, click \textbf{Android Studio $\rightarrow$ Settings}; on Windows/Linux, click \textbf{File $\rightarrow$ Settings}, or click the gear icon on the Welcome screen).
+    \item Go to \textbf{Languages \& Frameworks $\rightarrow$ Android SDK}.
+    \item Write down or copy the path shown in the \textbf{Android SDK Location} box at the top of the window. You will need this in the next step.
+    \item In the \textbf{SDK Platforms} tab, ensure at least one recent Android version is checked.
+    \item Switch to the \textbf{SDK Tools} tab and check:
+    \begin{itemize}[nosep]
+        \item \textbf{Android SDK Build-Tools}
+        \item \textbf{Android SDK Command-line Tools (latest)}
+    \end{itemize}
+    \item Click \textbf{Apply} (or \textbf{OK}), accept any license agreements when prompted, and wait for the download to finish.
+\end{enumerate}
+
+\section{Step 3: Open Your Terminal and Verify Tools}
+\begin{itemize}[nosep]
+    \item \textbf{Windows:} Press the Windows key, type \texttt{PowerShell}, and open \textbf{Windows PowerShell}.
+    \item \textbf{macOS:} Press \textbf{Cmd + Space}, type \texttt{Terminal}, and press \textbf{Enter}.
+    \item \textbf{Linux:} Open your system's \textbf{Terminal} application.
+\end{itemize}
+
+\subsection{Check installed versions}
+Run these commands to confirm your computer can find Git, Python, and Java.
+
+On \textbf{Windows (PowerShell)}:
+\begin{lstlisting}[style=commands]
+git --version
+python --version
+java -version
+\end{lstlisting}
+
+On \textbf{macOS and Linux (Terminal)}:
+\begin{lstlisting}[style=commands]
+git --version
+python3 --version
+java -version
+\end{lstlisting}
+
+\textbf{What to expect:} Each command should print a version number (for example, \texttt{Python 3.12.x} and \texttt{openjdk version "17.x.x"}). If you see ``command not found'' or ``not recognized,'' close and reopen your terminal. If it still fails, reinstall that tool (and make sure ``Add to PATH'' is checked for Python on Windows).
+
+\subsection{Connect your terminal to the Android SDK}
+Run the commands for your operating system. If Android Studio showed a different \textbf{Android SDK Location} in Step 2, replace the path inside the quotes with yours.
+
+On \textbf{Windows (PowerShell)}:
+\begin{lstlisting}[style=commands]
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$env:PATH = "$env:ANDROID_HOME\cmdline-tools\latest\bin;$env:PATH"
+\end{lstlisting}
+
+On \textbf{macOS (Terminal)}:
+\begin{lstlisting}[style=commands]
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+\end{lstlisting}
+
+On \textbf{Linux (Terminal)}:
+\begin{lstlisting}[style=commands]
+export ANDROID_HOME="$HOME/Android/Sdk"
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+\end{lstlisting}
+
+\textbf{Important:} These settings only stay active in the current terminal window. \textbf{Do not close this window} until you finish building the APK.
+
+\subsection{Accept Android SDK licenses}
+Run the following command to ensure all Android build licenses are accepted (type \texttt{y} and press \textbf{Enter} for any prompts):
+\begin{lstlisting}[style=commands]
+sdkmanager --licenses
+\end{lstlisting}
+
+\section{Step 4: Download the TriTerminal Project}
+In the same terminal window, move to your \texttt{Documents} folder and download the project files.
+
+On \textbf{Windows (PowerShell)}:
+\begin{lstlisting}[style=commands]
+cd $HOME\Documents
+git clone https://github.com/Eladir-Dev/Registration-App.git
+cd Registration-App
+\end{lstlisting}
+
+On \textbf{macOS and Linux (Terminal)}:
+\begin{lstlisting}[style=commands]
+cd "$HOME/Documents"
+git clone https://github.com/Eladir-Dev/Registration-App.git
+cd Registration-App
+\end{lstlisting}
+
+\textbf{What to expect:} Your terminal prompt should now show that you are inside the \texttt{Registration-App} folder.
+
+\section{Step 5: Set Up Python and Install Dependencies}
+A \textbf{virtual environment} creates an isolated workspace for this project's Python packages so they do not interfere with other programs on your computer.
+
+\subsection{Create and activate the virtual environment}
+On \textbf{Windows (PowerShell)}:
+\begin{lstlisting}[style=commands]
+python -m venv python-env
+.\python-env\Scripts\Activate.ps1
+\end{lstlisting}
+\textit{If Windows shows a red error saying ``running scripts is disabled on this system,''} run these two lines to allow activation for this session:
+\begin{lstlisting}[style=commands]
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\python-env\Scripts\Activate.ps1
+\end{lstlisting}
+
+On \textbf{macOS and Linux (Terminal)}:
+\begin{lstlisting}[style=commands]
+python3 -m venv python-env
+source python-env/bin/activate
+\end{lstlisting}
+
+\textbf{How to know it worked:} You should now see \texttt{(python-env)} at the very beginning of your terminal prompt.
+
+\subsection{Install project packages}
+With \texttt{(python-env)} still visible in your prompt, install the required packages.
+
+On \textbf{Windows (PowerShell)}:
+\begin{lstlisting}[style=commands]
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m pip install flet-cli
+\end{lstlisting}
+
+On \textbf{macOS and Linux (Terminal)}:
+\begin{lstlisting}[style=commands]
+python3 -m pip install --upgrade pip
+python3 -m pip install -r requirements.txt
+python3 -m pip install flet-cli
+\end{lstlisting}
+
+\section{Step 6: Build the Android APK}
+With \texttt{(python-env)} still active in the same terminal window, run this command (it is identical on Windows, macOS, and Linux):
+\begin{lstlisting}[style=commands]
+flet build apk Code/src --module-name main -o artifacts/android-apk
+\end{lstlisting}
+
+\begin{itemize}
+    \item \textbf{Be patient:} The first build can take 5--15 minutes while Flet downloads Flutter and Android build components.
+    \item \textbf{Where to find the APK:} When the build finishes, open your computer's file explorer and go to:\\
+    \texttt{Documents/Registration-App/artifacts/android-apk}
+\end{itemize}
+
+\section{Step 7: Install the APK on Your Android Device}
+\begin{enumerate}
+    \item \textbf{Copy the file to your device:} Connect your Android phone or tablet to your computer with a USB cable (select \textbf{File Transfer} on the phone if prompted) and copy the \texttt{.apk} file from \texttt{artifacts/android-apk} into your phone's \textbf{Downloads} folder. Alternatively, send it to yourself using a trusted cloud drive.
+    \item \textbf{Open the file:} On your Android device, open the \textbf{Files} app (or \textbf{My Files}), open the \textbf{Downloads} folder, and tap the \texttt{.apk} file.
+    \item \textbf{Allow installation:} Android will ask for permission to install apps from your file manager (``Install unknown apps''). Tap \textbf{Settings}, toggle the permission \textbf{On}, and go back.
+    \item \textbf{Install:} Review the prompt and tap \textbf{Install}. When it finishes, tap \textbf{Open} or find \textbf{TriTerminal} in your app list.
+    \item \textbf{Security cleanup:} After installation, go back to Android's settings and turn \textbf{Off} ``Install unknown apps'' for your file manager.
+\end{enumerate}
+
+\begin{figure}[htbp]
+    \centering
+    % Note: Verify that the image filename on disk matches "Instalation_Prompt.jpeg"
+    \includegraphics[width=0.85\textwidth,height=0.65\textheight,keepaspectratio]{images/Instalation_Prompt.jpeg}
+    \caption{Android installation prompt for TriTerminal.}
+    \label{fig:android-installation-prompt}
+\end{figure}
+
+\section{Troubleshooting}
+\begin{itemize}
+    \item \textbf{``python'' or ``git'' is not recognized:} Close and reopen your terminal after installing. On Windows, rerun the Python installer and make sure \textbf{``Add python.exe to PATH''} is checked.
+    \item \textbf{Python version is older than 3.12:} Install Python 3.12 or later, delete the \texttt{python-env} folder inside \texttt{Registration-App}, and repeat Step 5.
+    \item \textbf{``flet'' is not recognized:} Check if \texttt{(python-env)} is shown at the start of your terminal line. If not, repeat Step 5 to activate the virtual environment, then run \texttt{pip install flet-cli}.
+    \item \textbf{Java or Android SDK not found:} If you closed your terminal window after Step 3, reopen it, rerun the \texttt{ANDROID\_HOME} commands from Step 3, reactivate \texttt{python-env}, and try building again.
+    \item \textbf{Build fails while downloading:} Check your Internet connection and run the \texttt{flet build apk} command again; it will resume where it left off.
+\end{itemize}
+
+\section{Optional: Connecting to Live Event Data}
+You do \textbf{not} need a running server to build or install the APK. However, to load live event information inside the app, configure \texttt{API\_BASE\_URL} (in your project's environment or app configuration) to point to a running server that provides the \texttt{/events} endpoint.
+
+\end{document}
