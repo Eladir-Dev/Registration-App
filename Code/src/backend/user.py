@@ -23,10 +23,23 @@ import os
 from textwrap import dedent
 
 import requests
+from cryptography.fernet import Fernet
 from rich.console import Console
 
 
 logger = logging.getLogger(__name__)
+
+
+def _get_fernet():
+    key = os.getenv("USER_ENCRYPTION_KEY")
+    if not key:
+        raise RuntimeError(
+            "USER_ENCRYPTION_KEY must be configured to encrypt or decrypt user passwords."
+        )
+    try:
+        return Fernet(key.encode("ascii"))
+    except (UnicodeEncodeError, ValueError) as err:
+        raise ValueError("USER_ENCRYPTION_KEY must be a valid Fernet key.") from err
 
 
 class User:
@@ -35,11 +48,12 @@ class User:
     _session = requests.Session()
     _console = Console(color_system="truecolor")
 
-    def __init__(self, username, name, email, type="Participant", phone=None, role=None, id_pk=None):
+    def __init__(self, username, name, email, password, type="Participant", phone=None, role=None, id_pk=None):
         self.id_pk = id_pk
         self.username = username
         self.name = name
         self.email = email
+        self.password = password
         self.type = type
         self.phone = phone
         self.role = role
@@ -98,10 +112,25 @@ class User:
             "username": self.username,
             "name": self.name,
             "email": self.email,
+            "password": self.encode(self.password) if self.password is not None else None,
             "type": self.type,
             "phone": self.phone,
             "role": self.role,
         }
+
+    @staticmethod
+    def encode(value: str) -> str:
+        """Encrypt a string using the configured Fernet key."""
+        if not isinstance(value, str):
+            raise TypeError("Only strings can be encrypted.")
+        return _get_fernet().encrypt(value.encode("utf-8")).decode("ascii")
+
+    @staticmethod
+    def decode(value: str) -> str:
+        """Decrypt a Fernet token and return its original string."""
+        if not isinstance(value, str):
+            raise TypeError("Only encrypted strings can be decrypted.")
+        return _get_fernet().decrypt(value.encode("ascii")).decode("utf-8")
     
     def refresh(self):
         """Update this user with the latest record from the backend."""
@@ -115,6 +144,9 @@ class User:
         self.username = updated_record.get("username")
         self.name = updated_record.get("name")
         self.email = updated_record.get("email")
+        encrypted_password = updated_record.get("password")
+        if encrypted_password:
+            self.password = self.decode(encrypted_password)
         self.type = updated_record.get("type")
         self.phone = updated_record.get("phone")
         self.role = updated_record.get("role")

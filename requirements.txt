@@ -3,3 +3,4 @@ openpyxl
 rich
 flet
 httpx2
+cryptography
