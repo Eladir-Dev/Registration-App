@@ -9,6 +9,7 @@ from app_state import AppState
 from backend.event_queries import create_event as create_backend_event, fetch_events
 from backend.form_queries import fetch_form_summaries
 from backend.forms import Forms
+from backend.http_client import response_detail
 from application_navigation import NavigationShell
 from views.auth import auth_screen, welcome_screen
 from views.dashboard import dashboard_screen
@@ -270,14 +271,34 @@ class TriTerminalApp(NavigationShell):
             await create_backend_event(
                 user_fk=user_fk,
                 name=name.strip(),
-                start_time=start.isoformat(),
-                end_time=end.isoformat() if end else None,
-                created_date=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                start_time=self._format_event_timestamp(start),
+                end_time=self._format_event_timestamp(end) if end else None,
+                created_date=self._format_event_timestamp(
+                    datetime.datetime.now(datetime.timezone.utc)
+                ),
                 location=clean_location or None,
             )
         except httpx.HTTPError as error:
-            log.error("Unable to create event: %s", error)
-            return "The event could not be saved. Check the backend connection and try again."
+            response = getattr(error, "response", None)
+            if response is None:
+                log.error("Unable to create event: %s", response_detail(error))
+                return "The event could not be saved. Check the backend connection and try again."
+
+            status_code = response.status_code
+            log.error(
+                "Unable to create event (HTTP %s): %s",
+                status_code,
+                response_detail(error),
+            )
+            if status_code < 500:
+                return (
+                    f"The backend rejected the event (HTTP {status_code}). "
+                    "Check the app log for details."
+                )
+            return (
+                f"The backend could not save the event (HTTP {status_code}). "
+                "Check the app log for details."
+            )
         except (TypeError, ValueError, RuntimeError) as error:
             log.error("Invalid event data or backend response: %s", error)
             return str(error)
@@ -306,8 +327,17 @@ class TriTerminalApp(NavigationShell):
         except ValueError as error:
             raise ValueError(f"{field_name} must use ISO 8601 format.") from error
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+            parsed = parsed.astimezone()
         return parsed.astimezone(datetime.timezone.utc)
+
+    @staticmethod
+    def _format_event_timestamp(value):
+        """Format UTC values without an offset for PostgreSQL timestamp columns."""
+        return (
+            value.astimezone(datetime.timezone.utc)
+            .replace(tzinfo=None)
+            .isoformat()
+        )
 
     def logout(self):
         self.data.logout()

@@ -153,22 +153,90 @@ def _manager_screen(title, subtitle, rows, label_fn, fields, page, on_save, on_d
 def create_event_dialog(page, on_create, on_created):
     """Collect event details and create an event for the signed-in user."""
     name = ft.TextField(label="Event name")
-    start_time = ft.TextField(
-        label="Start date and time",
-        hint_text="YYYY-MM-DDTHH:MM",
-    )
-    end_time = ft.TextField(
-        label="End date and time (optional)",
-        hint_text="YYYY-MM-DDTHH:MM",
-    )
     location = ft.TextField(label="Location (optional)")
     error = ft.Text("", size=13, color=ft.Colors.RED_700)
+    selected = {
+        "start_date": None,
+        "start_time": None,
+        "end_date": None,
+        "end_time": None,
+    }
+
+    def select_date(field, button, value):
+        if isinstance(value, datetime.datetime):
+            value = value.date()
+        selected[field] = value
+        button.content = value.strftime("%b %d, %Y")
+        button.update()
+
+    def select_time(field, button, value):
+        selected[field] = value
+        button.content = value.strftime("%I:%M %p")
+        button.update()
+
+    start_date_button = ft.OutlinedButton(
+        content="Choose date",
+        icon=ft.Icons.CALENDAR_MONTH,
+    )
+    start_time_button = ft.OutlinedButton(
+        content="Choose time",
+        icon=ft.Icons.SCHEDULE,
+    )
+    end_date_button = ft.OutlinedButton(
+        content="Choose date",
+        icon=ft.Icons.CALENDAR_MONTH,
+    )
+    end_time_button = ft.OutlinedButton(
+        content="Choose time",
+        icon=ft.Icons.SCHEDULE,
+    )
+    start_date_picker = ft.DatePicker(
+        modal=True,
+        help_text="Select start date",
+        on_change=lambda e: select_date("start_date", start_date_button, e.control.value),
+    )
+    start_time_picker = ft.TimePicker(
+        modal=True,
+        help_text="Select start time",
+        on_change=lambda e: select_time("start_time", start_time_button, e.control.value),
+    )
+    end_date_picker = ft.DatePicker(
+        modal=True,
+        help_text="Select end date",
+        on_change=lambda e: select_date("end_date", end_date_button, e.control.value),
+    )
+    end_time_picker = ft.TimePicker(
+        modal=True,
+        help_text="Select end time",
+        on_change=lambda e: select_time("end_time", end_time_button, e.control.value),
+    )
+    start_date_button.on_click = lambda _: page.show_dialog(start_date_picker)
+    start_time_button.on_click = lambda _: page.show_dialog(start_time_picker)
+    end_date_button.on_click = lambda _: page.show_dialog(end_date_picker)
+    end_time_button.on_click = lambda _: page.show_dialog(end_time_picker)
 
     async def save(_):
+        if selected["start_date"] is None or selected["start_time"] is None:
+            error.value = "Choose both a start date and start time."
+            error.update()
+            return
+        has_end_date = selected["end_date"] is not None
+        has_end_time = selected["end_time"] is not None
+        if has_end_date != has_end_time:
+            error.value = "Choose both an end date and end time, or leave both blank."
+            error.update()
+            return
+
+        start = datetime.datetime.combine(selected["start_date"], selected["start_time"])
+        end = (
+            datetime.datetime.combine(selected["end_date"], selected["end_time"])
+            if has_end_date
+            else None
+        )
         message = await on_create(
             name.value or "",
-            start_time.value or "",
-            end_time.value or "",
+            start.isoformat(timespec="minutes"),
+            end.isoformat(timespec="minutes") if end else "",
             location.value or "",
         )
         if message:
@@ -184,7 +252,15 @@ def create_event_dialog(page, on_create, on_created):
         content=ft.Column(
             tight=True,
             spacing=10,
-            controls=[name, start_time, end_time, location, error],
+            controls=[
+                name,
+                ft.Text("Start date and time"),
+                ft.Row(controls=[start_date_button, start_time_button]),
+                ft.Text("End date and time (optional)"),
+                ft.Row(controls=[end_date_button, end_time_button]),
+                location,
+                error,
+            ],
         ),
         actions=[
             ft.TextButton(content="Cancel", on_click=lambda _: page.pop_dialog()),

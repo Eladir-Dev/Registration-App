@@ -14,6 +14,9 @@ def _parse_timestamp(value, field_name):
         timestamp = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except (TypeError, ValueError) as error:
         raise ValueError(f"Invalid {field_name} timestamp: {value!r}") from error
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=datetime.timezone.utc)
+    timestamp = timestamp.astimezone()
     return timestamp.strftime("%Y-%m-%d"), timestamp.strftime("%I:%M %p")
 
 
