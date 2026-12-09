@@ -52,6 +52,9 @@ coverage.xml
 .pytest_cache/
 cover/
 
+# Downloaded form workbooks and cache version tokens
+Code/src/backend/cache/
+
 # Translations
 *.mo
 *.pot

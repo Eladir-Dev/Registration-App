@@ -65,6 +65,7 @@ def _create_form_dialog(page, event, on_create):
 def manage_forms_screen(
     page, event, forms, *, status="blocked", error=None, on_retry=None,
     service_email=None, email_status="idle", email_error=None, on_retry_email=None, on_create=None,
+    on_import=None, importing_form_ids=None,
 ):
     """Create backend form records and display sanitized form summaries."""
     controls = [heading("Manage Forms", "Registration sheet setup for this event", ft.Button(
@@ -78,6 +79,13 @@ def manage_forms_screen(
         ft.Row(wrap=True, spacing=10, controls=[
             ft.Text(service_email or ("Loading service account email…" if email_status == "loading"
                 else "Service account email unavailable"), size=14, color=BLUE),
+            ft.Button(
+                content="Copy email",
+                icon=ft.Icons.COPY,
+                tooltip="Copy the service account email to the clipboard",
+                action=ft.CopyToClipboard(service_email) if service_email else None,
+                disabled=email_status != "ready" or not service_email,
+            ),
             ft.ProgressRing(width=18, height=18, visible=email_status == "loading"),
             ft.TextButton(content="Retry", icon=ft.Icons.REFRESH, on_click=on_retry_email,
                           visible=email_status == "error"),
@@ -98,17 +106,37 @@ def manage_forms_screen(
     elif not forms:
         controls.append(card(ft.Text("No backend form records are available for this event.", color=MUTED)))
     else:
+        importing_form_ids = importing_form_ids or set()
         for form in forms:
-            controls.append(card(ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+            form_id = form.get("id_pk")
+            importing = str(form_id) in importing_form_ids
+
+            async def import_participants(e, target_form_id=form_id):
+                if on_import is None:
+                    return
+                result = on_import(target_form_id)
+                if inspect.isawaitable(result):
+                    await result
+
+            controls.append(card(ft.Row(wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
                 ft.Column(tight=True, spacing=4, controls=[
-                    ft.Text(f"Form #{form.get('id_pk')}", weight=ft.FontWeight.BOLD, color=NAVY),
+                    ft.Text(f"Form #{form_id}", weight=ft.FontWeight.BOLD, color=NAVY),
                     ft.Text(f"Event ID: {form.get('event_fk')}", size=13, color=MUTED),
                 ]),
-                pill(form.get("status") or "Status unavailable"),
+                ft.Row(wrap=True, spacing=8, controls=[
+                    pill(form.get("status") or "Status unavailable"),
+                    ft.ProgressRing(width=18, height=18, visible=importing),
+                    ft.Button(
+                        content="Importing…" if importing else "Create Participants",
+                        icon=ft.Icons.ADD,
+                        disabled=importing or on_import is None,
+                        on_click=import_participants,
+                    ),
+                ]),
             ])))
     controls.append(card(ft.Text(
         "Creating a form saves its Google Sheet URL and column mapping to the backend. "
-        "Participant import is a separate action.",
+        "Use each form's button to create or update its event participants.",
         size=13, color=MUTED,
     )))
     return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=14, controls=controls)

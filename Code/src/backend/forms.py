@@ -242,16 +242,20 @@ class Forms():
                 "event_fk": self.event_fk,
             } # event_fk is used to filter participants for the specific event.
             response = self._session.get(
-                f"{self.url}/email_name_search", params=params, timeout=120
+                f"{self.base_url}/participants/email_name_search", params=params, timeout=120
             )
 
             if response.status_code == 200: # If participant already exists, update it.
-                logger.info("Participant found, updating record: %s", params)
+                logger.info("Participant found for form %s; updating record", self.id_pk)
                 record = response.json()
                 if not isinstance(record, dict):
                     raise ValueError(
                         "Participant lookup returned an invalid response format."
                     )
+                # if phone is not None:
+                #     if isinstance(phone, float) and phone.is_integer():
+                #         phone = int(phone)
+                #     phone = str(phone).strip()
                 participant = Participant.create(
                     name=record.get("name"),
                     email=record.get("email"),
@@ -267,12 +271,16 @@ class Forms():
                 participants.append(participant)
                 # participant.save()  # Save the updated participant
             elif response.status_code == 404:
-                logger.info("Participant not found, creating new record: %s", params)
+                logger.info("Creating participant from form %s", self.id_pk)
+                phone = row.get(self.data.get("phone"))
+                if phone is not None:
+                    if isinstance(phone, float) and phone.is_integer():
+                        phone = int(phone)
+                    phone = str(phone).strip()
                 participant = Participant.create(
                     name=row.get(self.data.get("name")),
                     email=row.get(self.data.get("email")),
-                    phone=row.get(self.data.get("phone")),
-                    id_pk=None,
+                    phone=phone,
                     event_fk=self.event_fk,
                 )
                 participants.append(participant)

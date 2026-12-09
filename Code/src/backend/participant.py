@@ -231,7 +231,7 @@ class Participant:
             self.id_pk = updated_record["id_pk"]
         else:
             updated_record = self._request("PUT", f"{self.url}/{self.id_pk}", json=payload)
-        logger.info("Save successful: %s", updated_record)
+        logger.info("Save successful for participant ID %s", self.id_pk)
         return updated_record
     # def save(self):
     #     """

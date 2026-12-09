@@ -111,7 +111,7 @@ Las cuentas nuevas reciben el rol de participante. La autenticación local y las
 - Las cuentas locales se conservan en las preferencias de Flet. Los cambios de anuncios y asistencia se mantienen en memoria y se pierden al cerrar la aplicación.
 - El esquema actual de la API de habitaciones no incluye capacidad; el de actividades solo incluye área y descripción, no fecha ni hora.
 - Los eventos se consultan desde la API, pero su administración desde la interfaz es de solo lectura.
-- La consulta y creación de formularios están habilitadas temporalmente para datos de prueba. Crear un formulario envía su ID de usuario, evento, URL de Google Sheets y mapeo de columnas a la API; el participante se importa por separado.
+- La consulta, creación e importación de formularios están habilitadas temporalmente para datos de prueba. Crear un formulario envía su ID de usuario, evento, URL de Google Sheets y mapeo de columnas a la API; cada formulario ofrece una acción para crear o actualizar sus participantes.
 - Para producción se requiere autenticación y autorización verificadas por el servidor, además de almacenamiento persistente.
 
 ## Equipo

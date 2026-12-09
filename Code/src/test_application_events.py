@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from application import TriTerminalApp
+from views.forms import manage_forms_screen
 
 
 class EventCreationTests(unittest.IsolatedAsyncioTestCase):
@@ -188,6 +189,126 @@ class BackendFormCreationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result)
         self.assertEqual(self.app.forms, [])
         self.app.notify.assert_called_once()
+
+
+class BackendFormImportTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.app = TriTerminalApp.__new__(TriTerminalApp)
+        self.app.data = SimpleNamespace(
+            selected_event={"id": 5, "name": "Test Event"},
+            screen="manage_forms",
+        )
+        self.app.backend_admin_authorized = True
+        self.app.forms = [{"id_pk": 51, "event_fk": 5, "status": "Ready for review"}]
+        self.app.form_importing_ids = set()
+        self.app.backend_resource_status = {"participants": "ready"}
+        self.app.render = Mock()
+        self.app.notify = Mock()
+
+    async def test_import_loads_form_data_and_refreshes_participants(self):
+        form_record = {
+            "id_pk": 51,
+            "user_fk": 7,
+            "event_fk": 5,
+            "data": {"name": "A", "email": "B", "phone": "C"},
+            "drive_url": "https://docs.google.com/spreadsheets/d/private-sheet",
+        }
+        with (
+            patch("application.API_BASE_URL", "https://api.example"),
+            patch("application.request_json", new=AsyncMock(return_value=form_record)) as request,
+            patch("application.asyncio.to_thread", new=AsyncMock(return_value=[object()])) as run_import,
+            patch.object(self.app, "_fetch_backend_event_data", new=AsyncMock()) as refresh,
+        ):
+            result = await self.app.create_participants_from_form(51)
+
+        self.assertTrue(result)
+        self.assertEqual(request.await_args.args, (
+            "GET",
+            "https://api.example/forms/51",
+        ))
+        form = run_import.await_args.args[0].__self__
+        self.assertEqual(form.id_pk, 51)
+        self.assertEqual(form.event_fk, 5)
+        self.assertEqual(form.data, form_record["data"])
+        self.assertEqual(form.drive_url, form_record["drive_url"])
+        refresh.assert_awaited_once_with("participants")
+        self.app.notify.assert_called_once()
+        self.assertEqual(self.app.form_importing_ids, set())
+
+    async def test_import_rejects_a_form_from_another_event(self):
+        self.app.forms = [{"id_pk": 51, "event_fk": 8, "status": "Ready for review"}]
+        with patch("application.request_json", new=AsyncMock()) as request:
+            result = await self.app.create_participants_from_form(51)
+
+        self.assertFalse(result)
+        request.assert_not_awaited()
+        self.app.notify.assert_called_once()
+
+
+class ManageFormsScreenTests(unittest.IsolatedAsyncioTestCase):
+    async def test_copy_email_button_targets_loaded_service_account_email(self):
+        email = "forms-service@example.test"
+        with patch(
+            "views.forms.ft.CopyToClipboard",
+            side_effect=lambda value: SimpleNamespace(data=value),
+        ) as copy_action:
+            screen = manage_forms_screen(
+                page=Mock(),
+                event={"id": 5, "name": "Test Event"},
+                forms=[],
+                status="ready",
+                service_email=email,
+                email_status="ready",
+            )
+        copy_action.assert_called_once_with(email)
+
+        controls = [screen]
+        copy_buttons = []
+        while controls:
+            control = controls.pop()
+            if getattr(control, "content", None) == "Copy email":
+                copy_buttons.append(control)
+            controls.extend(getattr(control, "controls", []) or [])
+            content = getattr(control, "content", None)
+            if content is not None and not isinstance(content, str):
+                controls.append(content)
+
+        self.assertEqual(len(copy_buttons), 1)
+        self.assertFalse(copy_buttons[0].disabled)
+        self.assertEqual(copy_buttons[0].action.data, email)
+
+    async def test_each_form_button_calls_import_for_its_form(self):
+        on_import = AsyncMock()
+        screen = manage_forms_screen(
+            page=Mock(),
+            event={"id": 5, "name": "Test Event"},
+            forms=[
+                {"id_pk": 51, "event_fk": 5, "status": "Ready for review"},
+                {"id_pk": 52, "event_fk": 5, "status": "Ready for review"},
+            ],
+            status="ready",
+            on_import=on_import,
+        )
+
+        controls = [screen]
+        buttons = []
+        while controls:
+            control = controls.pop()
+            if getattr(control, "content", None) == "Create Participants":
+                buttons.append(control)
+            controls.extend(getattr(control, "controls", []) or [])
+            content = getattr(control, "content", None)
+            if content is not None and not isinstance(content, str):
+                controls.append(content)
+
+        self.assertEqual(len(buttons), 2)
+        for button in buttons:
+            await button.on_click(None)
+
+        self.assertEqual(
+            [call.args[0] for call in on_import.await_args_list],
+            [52, 51],
+        )
 
 
 if __name__ == "__main__":

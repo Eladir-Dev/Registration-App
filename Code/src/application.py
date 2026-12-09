@@ -3,11 +3,15 @@
 import asyncio
 import datetime
 import logging
+from zipfile import BadZipFile
+
 import flet as ft
 import httpx2 as httpx
+import requests
+from openpyxl.utils.exceptions import InvalidFileException
 from app_state import AppState
 from backend.event_queries import create_event as create_backend_event, fetch_events
-from backend.form_queries import fetch_form_summaries, sanitize_form_record
+from backend.form_queries import decode_form_data, fetch_form_summaries, sanitize_form_record
 from backend.forms import Forms
 from backend import API_BASE_URL
 from backend.http_client import request_json, response_detail
@@ -37,6 +41,7 @@ class TriTerminalApp(NavigationShell):
         self.schedule_status = "loading"
         self.schedule_error = None
         self.forms = []
+        self.form_importing_ids = set()
         self.forms_service_email = None
         self.forms_email_status = "idle"
         self.forms_email_error = None
@@ -210,6 +215,93 @@ class TriTerminalApp(NavigationShell):
         self.forms_error = None
         self.render()
         return True
+
+    async def create_participants_from_form(self, form_id):
+        """Import participants from a form's sheet without blocking the UI."""
+        event = self.data.selected_event
+        if event is None:
+            self.notify("Select an event before importing participants.", "Event required")
+            return False
+        if not self.backend_admin_authorized:
+            self.notify("Participant import is disabled for this session.", "Not authorized")
+            return False
+
+        form_summary = next(
+            (item for item in self.forms if str(item.get("id_pk")) == str(form_id)),
+            None,
+        )
+        if form_summary is None or str(form_summary.get("event_fk")) != str(event.get("id")):
+            self.notify("This form is not available for the selected event.", "Form unavailable")
+            return False
+        if str(form_id) in self.form_importing_ids:
+            return False
+
+        self.form_importing_ids.add(str(form_id))
+        self.render()
+        try:
+            record = await request_json(
+                "GET",
+                f"{API_BASE_URL.rstrip('/')}/forms/{form_id}",
+            )
+            if not isinstance(record, dict) or str(record.get("id_pk")) != str(form_id):
+                raise ValueError("The forms endpoint returned an invalid form record.")
+            if str(record.get("event_fk")) != str(event.get("id")):
+                raise ValueError("The form does not belong to the selected event.")
+
+            mapping = decode_form_data(record.get("data"))
+            if (
+                not isinstance(mapping, dict)
+                or not isinstance(mapping.get("name"), str)
+                or not isinstance(mapping.get("email"), str)
+                or not isinstance(record.get("drive_url"), str)
+                or not record["drive_url"].strip()
+            ):
+                raise ValueError("The form is missing a valid sheet URL or column mapping.")
+
+            form = Forms(
+                user_fk=record.get("user_fk"),
+                drive_url=record["drive_url"],
+                data=mapping,
+                id_pk=record["id_pk"],
+                event_fk=record["event_fk"],
+            )
+            imported = await asyncio.to_thread(form.create_participant)
+            if not isinstance(imported, list):
+                raise ValueError("The form import returned an invalid result.")
+
+            same_event_selected = (
+                str((self.data.selected_event or {}).get("id")) == str(event.get("id"))
+            )
+            if same_event_selected:
+                await self._fetch_backend_event_data("participants")
+            if same_event_selected and self.backend_resource_status.get("participants") == "error":
+                self.notify(
+                    f"Processed {len(imported)} participants, but the participant list could not be refreshed.",
+                    "Import completed with a warning",
+                )
+            else:
+                self.notify(
+                    f"Processed {len(imported)} participants from Form #{form_id}.",
+                    "Import complete",
+                )
+            return True
+        except (
+            httpx.HTTPError,
+            requests.exceptions.RequestException,
+            ValueError,
+            RuntimeError,
+            OSError,
+            BadZipFile,
+            InvalidFileException,
+        ) as error:
+            log.exception("Unable to import participants from form %s", form_id)
+            detail = response_detail(error) if isinstance(error, httpx.HTTPError) else str(error)
+            self.notify(f"Participants could not be imported: {detail}", "Import failed")
+            return False
+        finally:
+            self.form_importing_ids.discard(str(form_id))
+            if self.data.screen == "manage_forms":
+                self.render()
 
     @staticmethod
     async def _fetch_backend_list(resource):
@@ -708,6 +800,8 @@ class TriTerminalApp(NavigationShell):
                 service_email=self.forms_service_email, email_status=self.forms_email_status,
                 email_error=self.forms_email_error, on_retry_email=self.retry_forms_service_email,
                 on_create=self.save_form,
+                on_import=self.create_participants_from_form,
+                importing_form_ids=self.form_importing_ids,
             )
         if screen == "manage_rooms":
             return manage_rooms_screen(
