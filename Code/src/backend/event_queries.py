@@ -43,10 +43,51 @@ def map_event_record(record: dict) -> dict:
     }
 
 
-async def fetch_events() -> list[dict]:
-    """Fetch current events from GET /events. This query never writes to the API."""
+async def fetch_events(user_fk: int | str) -> list[dict]:
+    """Fetch only events owned by the supplied backend user ID."""
+    if user_fk is None:
+        raise ValueError("A user ID is required to fetch events.")
+
     url = f"{API_BASE_URL.rstrip('/')}/events"
     records = await request_json("GET", url)
     if not isinstance(records, list):
         raise ValueError("The events endpoint returned an unexpected response.")
-    return [map_event_record(record) for record in records]
+    if any(not isinstance(record, dict) for record in records):
+        raise ValueError("The events response contains an invalid record.")
+
+    owner_id = str(user_fk)
+    return [
+        map_event_record(record)
+        for record in records
+        if str(record.get("user_fk")) == owner_id
+    ]
+
+
+async def create_event(
+    user_fk: int,
+    name: str,
+    start_time: str,
+    end_time: str | None,
+    created_date: str,
+    location: str | None = None,
+) -> dict:
+    """Create an event linked to the supplied backend user ID."""
+    payload = {
+        "user_fk": user_fk,
+        "name": name,
+        "start_time": start_time,
+        "end_time": end_time,
+        "created_date": created_date,
+        "location": location,
+    }
+    record = await request_json(
+        "POST",
+        f"{API_BASE_URL.rstrip('/')}/events",
+        json=payload,
+    )
+    if not isinstance(record, dict) or record.get("id_pk") is None:
+        raise RuntimeError(
+            "The backend did not return a created event record with an ID. "
+            "The create request may have succeeded; reconcile it before retrying."
+        )
+    return record

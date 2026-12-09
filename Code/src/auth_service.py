@@ -1,25 +1,23 @@
-"""Development-only local authentication for TriTerminal testing.
-
-This service is intentionally separate from the Render domain clients. It stores
-local account records in SharedPreferences and must not be used in production.
-Passwords are salted and hashed for the local prototype; production password
-verification, roles, and authorization must remain server-side.
-"""
+"""Backend-backed account authentication and local registration cache."""
 
 from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 
+import httpx2 as httpx
+from backend import API_BASE_URL
+from backend.http_client import request_json
+from backend.user import User
+from cryptography.fernet import InvalidToken
+
 
 LOCAL_ACCOUNTS_KEY = "triterminal.dev_auth.accounts.v1"
-ADMIN_EMAIL = "admin@triterminal.test"
-ADMIN_PASSWORD = "Admin123!"
-PARTICIPANT_EMAIL = "participant@triterminal.test"
-PARTICIPANT_PASSWORD = "User123!"
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -29,7 +27,7 @@ class AuthResult:
 
 
 class LocalAuthService:
-    """Local-only account store for development and demonstration builds."""
+    """Validate backend accounts and cache local registration details."""
 
     def __init__(self, preferences):
         self._preferences = preferences
@@ -81,48 +79,75 @@ class LocalAuthService:
             except json.JSONDecodeError:
                 self._accounts = {}
 
-        changed = False
-        demos = (
-            (ADMIN_EMAIL, "TriTerminal Administrator", ADMIN_PASSWORD, "admin"),
-            (PARTICIPANT_EMAIL, "TriTerminal Participant", PARTICIPANT_PASSWORD, "participant"),
-        )
-        for email, name, password, role in demos:
-            existing = self._accounts.get(email)
-            password_matches = False
-            if isinstance(existing, dict) and existing.get("salt") and existing.get("password_hash"):
-                candidate = self._password_hash(password, existing["salt"])
-                password_matches = hmac.compare_digest(candidate, existing["password_hash"])
-            if (
-                not isinstance(existing, dict)
-                or existing.get("role") != role
-                or not password_matches
-            ):
-                # Keep the demonstration credentials and their roles deterministic.
-                self._accounts[email] = self._make_account(name, email, password, role)
-                changed = True
-        if changed or raw is None:
+        if raw is None:
             await self._persist()
 
     async def _persist(self):
         await self._preferences.set(LOCAL_ACCOUNTS_KEY, json.dumps(self._accounts))
 
-    def login(self, email: str, password: str, expected_role: str) -> AuthResult:
+    async def login(self, email: str, password: str, expected_role: str) -> AuthResult:
         normalized = (email or "").strip().lower()
         if not normalized or not password:
             return AuthResult(error="Please complete all fields.")
-        account = self._accounts.get(normalized)
+
+        try:
+            records = await request_json("GET", f"{API_BASE_URL.rstrip('/')}/users")
+        except httpx.HTTPError as err:
+            logger.error("Backend sign-in request failed: %s", err)
+            return AuthResult(error="Could not connect to the account service. Please try again.")
+        except ValueError as err:
+            logger.error("Backend returned invalid JSON during sign-in: %s", err)
+            return AuthResult(error="The account service returned an invalid response.")
+
+        if not isinstance(records, list):
+            logger.error("Backend returned an invalid user list during sign-in.")
+            return AuthResult(error="The account service returned an invalid response.")
+
+        account = next(
+            (
+                record for record in records
+                if isinstance(record, dict)
+                and str(record.get("email") or "").strip().lower() == normalized
+            ),
+            None,
+        )
         if account is None:
             return AuthResult(error="Account not found. Please register first.")
-        candidate = self._password_hash(password, account["salt"])
-        if not hmac.compare_digest(candidate, account["password_hash"]):
+
+        stored_password = account.get("password")
+        if not isinstance(stored_password, str) or not stored_password:
+            return AuthResult(error="This account does not have a usable password.")
+        if stored_password.startswith("gAAAA"):
+            try:
+                stored_password = User.decode(stored_password)
+            except (InvalidToken, RuntimeError, ValueError, UnicodeError):
+                logger.exception("Could not decrypt a backend user password.")
+                return AuthResult(error="Could not verify this account. Check the encryption key.")
+
+        if not hmac.compare_digest(stored_password, password):
             return AuthResult(error="Incorrect password.")
-        if account["role"] != expected_role:
+
+        raw_role = str(account.get("role") or account.get("type") or "").strip().casefold()
+        roles = {
+            "admin": "admin",
+            "administrator": "admin",
+            "participant": "participant",
+        }
+        account_role = roles.get(raw_role)
+        if account_role is None:
+            return AuthResult(error="This account does not have a supported role.")
+        if account_role != expected_role:
             if expected_role == "admin":
                 return AuthResult(error="Access denied. Administrator privileges required.")
             return AuthResult(error="Please use the Administrator Login.")
+
         public_account = {
-            key: value for key, value in account.items()
-            if key not in {"salt", "password_hash"}
+            "id_pk": account.get("id_pk"),
+            "username": account.get("username"),
+            "name": account.get("name") or account.get("username") or normalized,
+            "email": account.get("email"),
+            "phone": account.get("phone"),
+            "role": account_role,
         }
         return AuthResult(user=public_account)
 
@@ -145,8 +170,51 @@ class LocalAuthService:
             return "Password must be at least 8 characters."
         if password != confirm_password:
             return "The passwords do not match."
-        if normalized in self._accounts:
+
+        try:
+            records = await request_json("GET", f"{API_BASE_URL.rstrip('/')}/users")
+        except httpx.HTTPError as err:
+            logger.error("Backend registration lookup failed: %s", err)
+            return "Could not connect to the account service. Please try again."
+        except ValueError as err:
+            logger.error("Backend returned invalid JSON during registration lookup: %s", err)
+            return "The account service returned an invalid response."
+
+        if not isinstance(records, list):
+            return "The account service returned an invalid response."
+        if any(
+            isinstance(record, dict)
+            and str(record.get("email") or "").strip().lower() == normalized
+            for record in records
+        ):
             return "An account with this email already exists."
+
+        try:
+            encrypted_password = User.encode(password)
+        except (RuntimeError, ValueError) as err:
+            logger.error("Could not encrypt a new account password: %s", err)
+            return "Password encryption is not configured. Contact the administrator."
+
+        try:
+            await request_json(
+                "POST",
+                f"{API_BASE_URL.rstrip('/')}/users",
+                json={
+                    "username": normalized.split("@", 1)[0],
+                    "name": clean_name,
+                    "email": normalized,
+                    "password": encrypted_password,
+                    "type": "Participant",
+                    "phone": None,
+                    "role": "Participant",
+                },
+            )
+        except httpx.HTTPError as err:
+            logger.error("Backend registration request failed: %s", err)
+            return "Could not connect to the account service. Please try again."
+        except ValueError as err:
+            logger.error("Backend returned invalid JSON after registration: %s", err)
+            return "The account service returned an invalid response."
 
         self._accounts[normalized] = self._make_account(
             clean_name,

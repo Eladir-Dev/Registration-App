@@ -4,8 +4,9 @@ import asyncio
 import datetime
 import logging
 import flet as ft
+import httpx2 as httpx
 from app_state import AppState
-from backend.event_queries import fetch_events
+from backend.event_queries import create_event as create_backend_event, fetch_events
 from backend.form_queries import fetch_form_summaries
 from backend.forms import Forms
 from application_navigation import NavigationShell
@@ -28,8 +29,8 @@ log = logging.getLogger("app.application")
 class TriTerminalApp(NavigationShell):
     def __init__(self, page, auth_service):
         self.page = page
-        # Development auth only; all admin CRUD in this prototype remains in-memory.
-        # It is intentionally not wired to privileged Render API operations.
+        # Account identity comes from the backend; privileged CRUD remains disabled
+        # until the backend provides server-verified authorization.
         self.data = AppState(auth_service)
         self._sync_room_availability()
         self.schedule_events = []
@@ -52,8 +53,6 @@ class TriTerminalApp(NavigationShell):
         page.padding = 0
         page.bgcolor = PAGE_BG
         page.theme = ft.Theme(color_scheme_seed=ft.Colors.BLUE_900, use_material3=True)
-        # Warm the read-only schedule query without blocking the Flet UI.
-        asyncio.create_task(self._fetch_schedule_events())
 
     def notify(self, message, title="TriTerminal"):
         self.page.show_dialog(ft.AlertDialog(
@@ -83,11 +82,15 @@ class TriTerminalApp(NavigationShell):
         expected_role = {"admin_login": "admin", "participant_login": "participant"}.get(mode)
         if expected_role is None:
             return "Please choose a valid sign-in option."
-        result = self.data.login(email, password, expected_role)
+        result = await self.data.login(email, password, expected_role)
         if result.error:
-            log.info("Local development sign-in denied for requested role %s", expected_role)
+            log.info("Sign-in denied for requested role %s", expected_role)
             return result.error
-        log.info("Local development sign-in succeeded for role %s", result.user["role"])
+        if result.user.get("id_pk") is None:
+            self.data.logout()
+            return "This account is missing its backend user ID."
+        log.info("Sign-in succeeded for role %s", result.user["role"])
+        await self._fetch_schedule_events()
         self.render()
         return None
 
@@ -214,21 +217,103 @@ class TriTerminalApp(NavigationShell):
         await self._fetch_schedule_events()
 
     async def _fetch_schedule_events(self):
+        user = self.data.current_user
+        user_fk = user.get("id_pk") if user else None
+        if user_fk is None:
+            self.schedule_events = []
+            self.schedule_status = "ready"
+            self.schedule_error = None
+            return
+
         try:
-            self.schedule_events = await fetch_events()
+            self.schedule_events = await fetch_events(user_fk)
         except Exception:
             log.exception("Unable to retrieve events from the Render API")
             self.schedule_status = "error"
             self.schedule_error = "Unable to load events from the server. Please try again."
         else:
-            self._link_local_seed_records_to_backend_events(self.schedule_events)
             self.schedule_status = "ready"
             self.schedule_error = None
         if self.data.screen in {"events", "manage_events", "admin_dashboard"}:
             self.render()
 
+    async def create_event(self, name, start_time, end_time, location):
+        """Create an event owned by the signed-in user and refresh their event list."""
+        user = self.data.current_user
+        if user is None:
+            return "Sign in before creating an event."
+        if self.data.role != "admin":
+            return "Only administrators can create events."
+        raw_user_fk = user.get("id_pk")
+        if isinstance(raw_user_fk, bool):
+            return "Your account is missing a valid backend user ID."
+        try:
+            user_fk = int(raw_user_fk)
+        except (TypeError, ValueError):
+            return "Your account is missing a valid backend user ID."
+        if user_fk <= 0:
+            return "Your account is missing a valid backend user ID."
+        if not isinstance(name, str) or not name.strip():
+            return "Event name is required."
+        clean_location = location.strip() if isinstance(location, str) else ""
+
+        try:
+            start = self._parse_event_datetime(start_time, "Start date and time")
+            end = (
+                self._parse_event_datetime(end_time, "End date and time")
+                if isinstance(end_time, str) and end_time.strip()
+                else None
+            )
+            if end is not None and end <= start:
+                return "End date and time must be after the start."
+
+            await create_backend_event(
+                user_fk=user_fk,
+                name=name.strip(),
+                start_time=start.isoformat(),
+                end_time=end.isoformat() if end else None,
+                created_date=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                location=clean_location or None,
+            )
+        except httpx.HTTPError as error:
+            log.error("Unable to create event: %s", error)
+            return "The event could not be saved. Check the backend connection and try again."
+        except (TypeError, ValueError, RuntimeError) as error:
+            log.error("Invalid event data or backend response: %s", error)
+            return str(error)
+
+        try:
+            self.schedule_events = await fetch_events(user_fk)
+        except (httpx.HTTPError, ValueError) as error:
+            log.error("Event created, but the user's event list could not refresh: %s", error)
+            self.schedule_status = "error"
+            self.schedule_error = (
+                "The event was created, but the event list could not refresh. "
+                "Retry loading before creating it again."
+            )
+            return None
+
+        self.schedule_status = "ready"
+        self.schedule_error = None
+        return None
+
+    @staticmethod
+    def _parse_event_datetime(value, field_name):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field_name} is required.")
+        try:
+            parsed = datetime.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError as error:
+            raise ValueError(f"{field_name} must use ISO 8601 format.") from error
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+        return parsed.astimezone(datetime.timezone.utc)
+
     def logout(self):
         self.data.logout()
+        self.schedule_events = []
+        self.schedule_status = "loading"
+        self.schedule_error = None
         self.render()
 
     def _auth_view(self):
@@ -252,28 +337,6 @@ class TriTerminalApp(NavigationShell):
             )
         self.page.add(ft.SafeArea(expand=True, content=content))
 
-    def _link_local_seed_records_to_backend_events(self, events):
-        """Attach exact-name local fixtures to backend IDs; all later filtering is ID-only."""
-        by_name = {str(event.get("name")): event.get("id") for event in events
-                   if event.get("name") and event.get("id") is not None}
-        for collection in ("participants", "activities", "announcements"):
-            for row in getattr(self.data, collection):
-                if row.get("event_id", row.get("event_fk")) is None:
-                    event_id = by_name.get(str(row.get("event") or ""))
-                    if event_id is not None:
-                        row["event_id"] = event_id
-        participants_by_room = {}
-        for person in self.data.participants:
-            event_id = person.get("event_id", person.get("event_fk"))
-            room_number = person.get("room")
-            if event_id is not None and room_number and room_number != "Unassigned":
-                participants_by_room.setdefault(room_number, set()).add(str(event_id))
-        for room in self.data.rooms:
-            if room.get("event_id", room.get("event_fk")) is None:
-                linked_events = participants_by_room.get(room.get("room"), set())
-                if len(linked_events) == 1:
-                    room["event_id"] = next(iter(linked_events))
-
     def _event_records(self, collection):
         """Return only records whose event foreign key matches the selected event ID."""
         event = self.data.selected_event
@@ -294,8 +357,8 @@ class TriTerminalApp(NavigationShell):
         if screen == "dashboard":
             room = self.data.participant_room()
             return dashboard_screen(
-                self.data.events, self.data.announcements, self.navigate,
-                len(self.data.participants), self.data.profile["name"],
+                self.schedule_events, self.data.announcements, self.navigate,
+                0, self.data.profile["name"],
                 room["room"] if room else "Unassigned",
                 self.data.attendance.get(self.data.profile["email"].lower(), False),
             )
@@ -322,8 +385,7 @@ class TriTerminalApp(NavigationShell):
             return maps_screen()
         if screen == "profile":
             profile = self.data.profile
-            record = next((p for p in self.data.participants if p["email"].lower() == profile["email"].lower()), None)
-            registered = [record["event"]] if record and record["event"] != "Not assigned" else []
+            registered = [event["name"] for event in self.schedule_events]
             return profile_screen(profile, registered, self.edit_profile,
                                   lambda: self.navigate("settings"), self.logout)
         if screen == "settings":
@@ -370,6 +432,9 @@ class TriTerminalApp(NavigationShell):
                 error=self.schedule_error,
                 on_retry=self.retry_schedule_events,
                 on_open_event=self.open_event,
+                page=self.page,
+                on_create_event=self.create_event,
+                on_event_created=self.render,
             )
         if screen == "manage_forms" and self.data.selected_event:
             event_id = self.data.selected_event.get("id")

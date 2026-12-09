@@ -2,7 +2,6 @@
 
 import re
 import flet as ft
-from auth_service import ADMIN_EMAIL, ADMIN_PASSWORD
 from views.components import NAVY, TEXT, MUTED, card, action_button
 
 
@@ -70,11 +69,12 @@ def welcome_screen(on_admin_login, on_participant_login, on_register, screen_wid
                     on_click=on_register,
                 ),
                 ft.Divider(color=ft.Colors.BLUE_GREY_100),
-                ft.Column(tight=True, spacing=5, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-                    ft.Text("DEVELOPMENT ONLY · LOCAL TEST ACCOUNTS", size=11, weight=ft.FontWeight.BOLD, color=MUTED),
-                    ft.Text(f"Admin: {ADMIN_EMAIL} / {ADMIN_PASSWORD}", size=11, color=MUTED, text_align=ft.TextAlign.CENTER),
-                    ft.Text("Participant: participant@triterminal.test / User123!", size=11, color=MUTED, text_align=ft.TextAlign.CENTER),
-                ]),
+                ft.Text(
+                    "Sign in with an account registered in the backend.",
+                    size=11,
+                    color=MUTED,
+                    text_align=ft.TextAlign.CENTER,
+                ),
             ],
         ),
         padding=20 if screen_width and screen_width < 600 else 24,

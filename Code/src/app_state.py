@@ -50,8 +50,8 @@ class AppState:
             return screen in PARTICIPANT_SCREENS
         return False
 
-    def login(self, email, password, expected_role):
-        result = self.auth.login(email, password, expected_role)
+    async def login(self, email, password, expected_role):
+        result = await self.auth.login(email, password, expected_role)
         if result.user:
             self.current_user = result.user
             self.profile.update(name=result.user["name"], email=result.user["email"])

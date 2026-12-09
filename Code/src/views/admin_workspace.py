@@ -150,9 +150,72 @@ def _manager_screen(title, subtitle, rows, label_fn, fields, page, on_save, on_d
     ])
 
 
-def manage_events_screen(events, *, status="ready", error=None, on_retry=None, on_open_event=None):
-    """Show the read-only event collection and open its event-scoped dashboard."""
-    controls = [heading("Manage Events", "Live event information from the backend", pill("Read only"))]
+def create_event_dialog(page, on_create, on_created):
+    """Collect event details and create an event for the signed-in user."""
+    name = ft.TextField(label="Event name")
+    start_time = ft.TextField(
+        label="Start date and time",
+        hint_text="YYYY-MM-DDTHH:MM",
+    )
+    end_time = ft.TextField(
+        label="End date and time (optional)",
+        hint_text="YYYY-MM-DDTHH:MM",
+    )
+    location = ft.TextField(label="Location (optional)")
+    error = ft.Text("", size=13, color=ft.Colors.RED_700)
+
+    async def save(_):
+        message = await on_create(
+            name.value or "",
+            start_time.value or "",
+            end_time.value or "",
+            location.value or "",
+        )
+        if message:
+            error.value = message
+            error.update()
+            return
+        page.pop_dialog()
+        on_created()
+
+    page.show_dialog(ft.AlertDialog(
+        modal=True,
+        title=ft.Text("Create event"),
+        content=ft.Column(
+            tight=True,
+            spacing=10,
+            controls=[name, start_time, end_time, location, error],
+        ),
+        actions=[
+            ft.TextButton(content="Cancel", on_click=lambda _: page.pop_dialog()),
+            ft.Button(content="Create", icon=ft.Icons.ADD, on_click=save),
+        ],
+        actions_alignment=ft.MainAxisAlignment.END,
+    ))
+
+
+def manage_events_screen(
+    events,
+    *,
+    status="ready",
+    error=None,
+    on_retry=None,
+    on_open_event=None,
+    page=None,
+    on_create_event=None,
+    on_event_created=None,
+):
+    """Show the signed-in user's events and allow creating owned events."""
+    create_button = None
+    if page is not None and on_create_event is not None and on_event_created is not None:
+        create_button = ft.Button(
+            content="Create event",
+            icon=ft.Icons.ADD,
+            on_click=lambda _: create_event_dialog(page, on_create_event, on_event_created),
+        )
+    controls = [
+        heading("My Events", "Events associated with your account", create_button)
+    ]
     if status == "loading":
         controls.append(card(ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=14,
             controls=[ft.ProgressRing(), ft.Text("Loading events…", size=15, color=MUTED)])))

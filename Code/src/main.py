@@ -13,7 +13,7 @@ logging.basicConfig(format="%(levelname)s %(name)s: %(message)s")
 logging.getLogger("app").setLevel(LOG_LEVEL)
 
 async def main(page: ft.Page):
-    """Start local development authentication before rendering the existing UI."""
+    """Load local profile data before rendering backend-backed authentication."""
     preferences = ft.SharedPreferences()
     auth_service = LocalAuthService(preferences)
     await auth_service.initialize()

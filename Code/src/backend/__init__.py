@@ -7,21 +7,20 @@ import os
 from pathlib import Path
 
 
-def _load_api_base_url():
-    if os.getenv("API_BASE_URL"):
-        return
-
+def _load_backend_environment():
     for directory in Path(__file__).resolve().parents:
         env_file = directory / ".env"
         if env_file.is_file():
             for line in env_file.read_text(encoding="utf-8").splitlines():
                 line = line.strip()
-                if line and not line.startswith("#") and line.startswith("API_BASE_URL="):
-                    os.environ["API_BASE_URL"] = line.split("=", 1)[1].strip().strip("\"'")
-                    return
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                if key in {"API_BASE_URL", "USER_ENCRYPTION_KEY"} and not os.getenv(key):
+                    os.environ[key] = value.strip().strip("\"'")
 
 
-_load_api_base_url()
+_load_backend_environment()
 API_BASE_URL = os.getenv("API_BASE_URL")
 
 if not API_BASE_URL:

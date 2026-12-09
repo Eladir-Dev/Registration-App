@@ -1,11 +1,22 @@
 """Console test menu for backend records; deliberately separate from the Flet GUI."""
 
 import asyncio
+from getpass import getpass
+from pathlib import Path
+import re
+import sys
 
 import httpx2 as httpx
+import requests
+
+if __package__ in (None, ""):
+    source_root = str(Path(__file__).resolve().parents[1])
+    if source_root not in sys.path:
+        sys.path.insert(0, source_root)
 
 from backend import API_BASE_URL
 from backend.forms import Forms
+from backend.user import User
 
 
 async def test_ui():
@@ -15,6 +26,7 @@ async def test_ui():
     1. Get all users
     2. Get all forms
     3. Create a test form object
+    4. Create an administrator user
     0. Exit
     ========================================================
     >>> """
@@ -29,13 +41,53 @@ async def test_ui():
                 test_form = create_test_form()
                 print("Prepared test form (not saved):")
                 print(test_form)
+            elif choice == "4":
+                create_admin_user()
             elif choice == "0":
                 print("Exiting the test UI.")
                 break
             else:
                 print("Invalid choice. Please try again.")
-        except (httpx.HTTPError, ValueError) as error:
+        except (
+            httpx.HTTPError,
+            requests.exceptions.RequestException,
+            RuntimeError,
+            ValueError,
+        ) as error:
             print(f"Backend request failed: {error}")
+
+
+def create_admin_user():
+    """Create an administrator on the configured backend after confirmation."""
+    username = input("Username: ").strip()
+    name = input("Full name: ").strip()
+    email = input("Email: ").strip()
+    password = getpass("Password: ")
+    confirm_password = getpass("Confirm password: ")
+
+    if not username or not name or not email or not password:
+        raise ValueError("Username, name, email, and password are required.")
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        raise ValueError("Enter a valid email address.")
+    if len(password) < 8:
+        raise ValueError("Password must be at least 8 characters.")
+    if password != confirm_password:
+        raise ValueError("The passwords do not match.")
+
+    print(f"Target API: {API_BASE_URL}")
+    if input('Type "CREATE" to create this administrator: ').strip() != "CREATE":
+        print("Administrator creation cancelled.")
+        return None
+
+    user = User.create(
+        username=username,
+        name=name,
+        email=email,
+        password=password,
+        role="Admin",
+    )
+    print(f"Administrator created successfully (ID: {user.id_pk}).")
+    return user
 
 
 async def get_users():

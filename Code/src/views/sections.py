@@ -120,7 +120,7 @@ def profile_screen(profile, registered_events, on_edit, on_settings, on_logout):
                         ft.Column(tight=True, spacing=3, controls=[ft.Text(profile["name"], size=21, weight=ft.FontWeight.BOLD, color=TEXT), ft.Text(profile["email"], size=14, color=MUTED)]),
                     ]),
                     ft.Divider(color=ft.Colors.BLUE_GREY_100),
-                    ft.Text("Registered events", size=16, weight=ft.FontWeight.BOLD, color=TEXT),
+                    ft.Text("Events linked to your account", size=16, weight=ft.FontWeight.BOLD, color=TEXT),
                     *[ft.Row(spacing=10, controls=[ft.Icon(ft.Icons.EVENT, size=18, color=BLUE), ft.Text(event, size=14, color=TEXT)]) for event in registered_events],
                     ft.Row(wrap=True, spacing=10, controls=[
                         ft.Button(content="Edit profile", icon=ft.Icons.EDIT, on_click=on_edit),

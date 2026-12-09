@@ -7,7 +7,7 @@ from views.components import BLUE, GREEN, MUTED, NAVY, PAGE_BG, TEXT, card, head
 def dashboard_screen(events, announcements, navigate, participant_count=0, user_name="Alex", room_name="A-214", checked_in=False):
     upcoming = events[0] if events else None
     stat_cards = [
-        ("Registered events", str(len(events)), ft.Icons.CALENDAR_MONTH, BLUE),
+        ("My events", str(len(events)), ft.Icons.CALENDAR_MONTH, BLUE),
         ("Room assignment", room_name, ft.Icons.HOTEL, ft.Colors.PURPLE_700),
         ("Attendance", "Checked in" if checked_in else "Not checked in", ft.Icons.CHECK_CIRCLE_OUTLINE, GREEN),
         ("My profile", "Account details", ft.Icons.ACCOUNT_CIRCLE, ft.Colors.ORANGE_700),
@@ -44,10 +44,24 @@ def dashboard_screen(events, announcements, navigate, participant_count=0, user_
     event_preview = card(
         ft.Column(tight=True, spacing=14, controls=[
             ft.Text("Next on your schedule", size=17, weight=ft.FontWeight.BOLD, color=TEXT),
-            *([pill(upcoming["category"]),
+            *([pill(upcoming.get("category") or "Event"),
                ft.Text(upcoming["name"], size=21, weight=ft.FontWeight.BOLD, color=NAVY),
-               ft.Row(spacing=8, controls=[ft.Icon(ft.Icons.CALENDAR_TODAY, size=17, color=BLUE), ft.Text(f'{upcoming["date"]} · {upcoming["time"]}', size=14, color=MUTED)]),
-               ft.Row(spacing=8, controls=[ft.Icon(ft.Icons.LOCATION_ON, size=17, color=BLUE), ft.Text(upcoming["location"], size=14, color=MUTED)])]
+               ft.Row(spacing=8, controls=[
+                   ft.Icon(ft.Icons.CALENDAR_TODAY, size=17, color=BLUE),
+                   ft.Text(
+                       " · ".join(
+                           str(value)
+                           for value in (upcoming.get("date"), upcoming.get("time"))
+                           if value
+                       ) or "Date and time to be announced",
+                       size=14,
+                       color=MUTED,
+                   ),
+               ]),
+               ft.Row(spacing=8, controls=[
+                   ft.Icon(ft.Icons.LOCATION_ON, size=17, color=BLUE),
+                   ft.Text(upcoming.get("location") or "Location to be announced", size=14, color=MUTED),
+               ])]
               if upcoming else [ft.Text("No events are currently scheduled.", size=14, color=MUTED)]),
             ft.Button(content="View schedule", icon=ft.Icons.ARROW_FORWARD, on_click=lambda: navigate("events")),
         ]),
