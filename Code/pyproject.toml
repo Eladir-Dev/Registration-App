@@ -9,7 +9,8 @@ dependencies = [
     "flet",
     "httpx2",
     "rich",
-    "openpyxl"
+    "openpyxl",
+    "requests"
 ]
 description = "Event registration, accommodation, and attendance management in one connected workspace."
 
