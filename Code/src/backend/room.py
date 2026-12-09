@@ -56,6 +56,21 @@ class Room:
     # across all Room instances.
     _session = requests.Session()
 
+    @classmethod
+    def get_all(cls):
+        """Retrieve all room records from the backend."""
+        base_url = os.getenv(
+            "API_BASE_URL",
+            "http://localhost:8000"
+        ).rstrip("/")
+        url = f"{base_url}/rooms"
+        response = cls._session.get(url, timeout=120)
+        response.raise_for_status()
+        records = response.json()
+        if not isinstance(records, list):
+            raise ValueError("The rooms endpoint did not return a list.")
+        return records
+
     def __init__(self, area_fk, room_type,
                  description=None, id_pk=None):
         """

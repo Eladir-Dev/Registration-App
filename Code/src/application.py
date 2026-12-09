@@ -5,11 +5,14 @@ import datetime
 import logging
 import flet as ft
 import httpx2 as httpx
+import requests
 from app_state import AppState
 from backend.event_queries import create_event as create_backend_event, fetch_events
 from backend.form_queries import fetch_form_summaries
 from backend.forms import Forms
-from backend.http_client import response_detail
+from backend.room import Room
+from backend import API_BASE_URL
+from backend.http_client import request_json, response_detail
 from application_navigation import NavigationShell
 from views.auth import auth_screen, welcome_screen
 from views.dashboard import dashboard_screen
@@ -50,6 +53,9 @@ class TriTerminalApp(NavigationShell):
             "Live forms are paused until the backend verifies administrator permissions. "
             "No registration data has been loaded."
         )
+        self.backend_rooms = []
+        self.rooms_status = "idle"
+        self.rooms_error = None
         page.title = "TriTerminal"
         page.padding = 0
         page.bgcolor = PAGE_BG
@@ -116,6 +122,8 @@ class TriTerminalApp(NavigationShell):
         self.data.screen = screen
         self.data.event_detail = None
         self.data.announcement_detail = None
+        if screen == "manage_rooms" and self.rooms_status in {"idle", "error"}:
+            asyncio.create_task(self._fetch_backend_rooms())
         if screen == "manage_forms" and self.forms_email_status in {"idle", "error"}:
             self.forms_email_status = "loading"
             self.forms_email_error = None
@@ -174,6 +182,56 @@ class TriTerminalApp(NavigationShell):
         self.notify("Form setup saved as a local draft only. Nothing was sent to Render.", "Draft saved")
         self.render()
         return True
+
+    @staticmethod
+    def _normalize_backend_room(record):
+        """Map the backend room schema into the room screen's presentation fields."""
+        record = dict(record)
+        room_id = record.get("id_pk", record.get("id"))
+        room_number = record.get("room") or record.get("room_number") or record.get("type") or "Unnamed room"
+        building = record.get("building") or record.get("description") or "Building not specified"
+        try:
+            capacity = int(record.get("capacity", 2))
+        except (TypeError, ValueError):
+            capacity = 2
+        available = record.get("available")
+        if not isinstance(available, bool):
+            available = True
+        return {
+            "id": room_id,
+            "room": str(room_number),
+            "building": str(building),
+            "capacity": capacity,
+            "available": available,
+            "area_fk": record.get("area_fk"),
+            "event_fk": record.get("event_fk"),
+        }
+
+    async def _fetch_backend_rooms(self):
+        self.rooms_status = "loading"
+        self.rooms_error = None
+        self.render()
+        try:
+            records = await request_json("GET", f"{API_BASE_URL.rstrip('/')}/rooms")
+            if not isinstance(records, list):
+                raise ValueError("The rooms endpoint did not return a list.")
+            self.backend_rooms = [
+                self._normalize_backend_room(record)
+                for record in records
+                if isinstance(record, dict)
+            ]
+            self.rooms_status = "ready"
+            self.rooms_error = None
+        except (httpx.HTTPError, ValueError) as error:
+            log.exception("Unable to load rooms from the backend")
+            self.backend_rooms = []
+            self.rooms_status = "error"
+            self.rooms_error = f"Unable to load rooms from the backend: {error}"
+        if self.data.screen == "manage_rooms":
+            self.render()
+
+    async def retry_backend_rooms(self):
+        await self._fetch_backend_rooms()
 
     async def retry_forms(self):
         """Retry only after a server-verified administrator session is available."""
@@ -479,9 +537,15 @@ class TriTerminalApp(NavigationShell):
                 on_create=self.save_local_form_draft,
             )
         if screen == "manage_rooms":
-            scoped_rooms = self._event_records("rooms")
-            return manage_rooms_screen(scoped_rooms, self.page,
-                lambda record: self.save_record("rooms", record), lambda record: self.delete_record("rooms", record))
+            return manage_rooms_screen(
+                self.backend_rooms,
+                self.page,
+                lambda record: self.save_record("rooms", record),
+                lambda record: self.delete_record("rooms", record),
+                status=self.rooms_status,
+                error=self.rooms_error,
+                on_retry=self.retry_backend_rooms,
+            )
         if screen == "manage_activities":
             scoped_activities = self._event_records("activities")
             selected_name = self.data.selected_event.get("name") if self.data.selected_event else None
@@ -590,6 +654,58 @@ class TriTerminalApp(NavigationShell):
 
     def save_record(self, collection, record):
         record = dict(record)
+        if collection == "rooms":
+            if self.data.selected_event is None:
+                self.notify("Select an event before editing room data.", "Event required")
+                return False
+            try:
+                capacity = int(record.get("capacity", 0))
+                if capacity < 1:
+                    raise ValueError
+            except (TypeError, ValueError):
+                self.notify("Capacity must be a positive whole number.", "Invalid capacity")
+                return False
+
+            existing = next(
+                (room for room in self.backend_rooms if str(room.get("id")) == str(record.get("id"))),
+                None,
+            )
+            try:
+                room = Room(
+                    area_fk=existing.get("area_fk") if existing and existing.get("area_fk") is not None
+                    else self.data.selected_event.get("id"),
+                    room_type=str(record["room"]).strip(),
+                    description=str(record["building"]).strip(),
+                    id_pk=record.get("id"),
+                )
+                room.save()
+            except (requests.exceptions.RequestException, ValueError, RuntimeError) as error:
+                log.exception("Unable to save room to the backend")
+                self.notify(f"The room could not be saved to the backend: {error}", "Backend error")
+                return False
+
+            saved = self._normalize_backend_room({
+                "id_pk": room.id_pk,
+                "type": room.type,
+                "description": room.description,
+                "area_fk": room.area_fk,
+                "capacity": capacity,
+                "available": True,
+            })
+            if existing:
+                index = next(
+                    (i for i, item in enumerate(self.backend_rooms)
+                     if str(item.get("id")) == str(record.get("id"))),
+                    None,
+                )
+                if index is not None:
+                    self.backend_rooms[index] = saved
+            else:
+                self.backend_rooms.append(saved)
+            asyncio.create_task(self._fetch_backend_rooms())
+            self.render()
+            return True
+
         if collection in {"rooms", "activities"}:
             if self.data.selected_event is None:
                 self.notify("Select an event before editing event-specific data.", "Event required")
@@ -618,12 +734,26 @@ class TriTerminalApp(NavigationShell):
 
     def delete_record(self, collection, record):
         if collection == "rooms":
-            for participant in self.data.participants:
-                same_event = str(participant.get("event_id", participant.get("event_fk"))) == str(record.get("event_id"))
-                if participant.get("room") == record.get("room") and same_event:
-                    participant["room"] = "Unassigned"
+            try:
+                room = Room(
+                    area_fk=record.get("area_fk") or self.data.selected_event.get("id"),
+                    room_type=str(record["room"]).strip(),
+                    description=str(record["building"]).strip(),
+                    id_pk=record.get("id"),
+                )
+                room.delete()
+            except (requests.exceptions.RequestException, ValueError, RuntimeError) as error:
+                log.exception("Unable to delete room from the backend")
+                self.notify(f"The room could not be deleted from the backend: {error}", "Backend error")
+                return
+            self.backend_rooms = [
+                item for item in self.backend_rooms
+                if str(item.get("id")) != str(record.get("id"))
+            ]
+            asyncio.create_task(self._fetch_backend_rooms())
+            self.render()
+            return
         self.data.delete_record(collection, record)
-        self._sync_room_availability()
         self.render()
 
     def _sync_room_availability(self):

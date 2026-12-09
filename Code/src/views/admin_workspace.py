@@ -121,7 +121,7 @@ def _delete_confirmation(page, title, description, on_delete):
     ))
 
 
-def _manager_screen(title, subtitle, rows, label_fn, fields, page, on_save, on_delete, add_label="Add"):
+def _manager_screen(title, subtitle, rows, label_fn, fields, page, on_save, on_delete, add_label="Add", add_disabled=False):
     cards = []
     for row in rows:
         cards.append(card(ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -137,7 +137,7 @@ def _manager_screen(title, subtitle, rows, label_fn, fields, page, on_save, on_d
                         on_click=lambda e, item=row: _delete_confirmation(page, "Delete this item?", label_fn(item)[0], lambda: on_delete(item))),
                 ]),
             ])))
-    add_button = ft.Button(content=add_label, icon=ft.Icons.ADD,
+    add_button = ft.Button(content=add_label, icon=ft.Icons.ADD, disabled=add_disabled,
         on_click=lambda: _record_dialog(page, add_label, fields, on_save))
     header = (
         ft.Column(tight=True, spacing=8, controls=[heading(title, subtitle),
@@ -327,12 +327,19 @@ def manage_events_screen(
     return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=14, controls=controls)
 
 
-def manage_rooms_screen(rooms, page, on_save, on_delete):
+def manage_rooms_screen(rooms, page, on_save, on_delete, status="ready", error=None, on_retry=None):
     fields = [("room", "Room number", None), ("building", "Building", None), ("capacity", "Capacity", None)]
     screen = _manager_screen("Manage Rooms", "Track room inventory and availability", rooms,
         lambda x: (x["room"], f'{x["building"]} · Capacity {x["capacity"]} · {"Available" if x.get("available") else "Full"}'),
-        fields, page, on_save, on_delete, "Add Room")
-    screen.controls.insert(1, local_data_notice("Room records and assignments"))
+        fields, page, on_save, on_delete, "Add Room", add_disabled=status != "ready")
+    if status == "loading":
+        notice = card(ft.Text("Loading rooms from the backend...", color=MUTED))
+        screen.controls = [screen.controls[0], notice]
+    elif status == "error":
+        controls = [ft.Text(error or "Unable to load rooms from the backend.", color=MUTED)]
+        if on_retry:
+            controls.append(ft.Button(content="Try again", icon=ft.Icons.REFRESH, on_click=on_retry))
+        screen.controls = [screen.controls[0], card(ft.Column(tight=True, spacing=10, controls=controls))]
     return screen
 
 
