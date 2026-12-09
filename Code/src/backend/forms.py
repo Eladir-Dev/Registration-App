@@ -180,7 +180,7 @@ class Forms():
 
         :return: The email that accesses Google Drive data, or None if unavailable.
         """
-        data = self._request("GET", f"{self.url.rstrip('/')}/app-email")
+        data = self._request("GET", f"{self.base_url.rstrip('/')}/app-email")
         if isinstance(data, dict):
             return data.get("app_email")
         return None
