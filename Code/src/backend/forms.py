@@ -32,7 +32,7 @@ import requests
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from rich.console import Console
-from participant import Participant
+from .participant import Participant
 
 logger = logging.getLogger(__name__)
 CACHE_DIR = Path(__file__).resolve().parent / "cache"

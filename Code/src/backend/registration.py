@@ -29,7 +29,7 @@ Last modifications:
 
 import os
 import requests
-from participant import Participant
+from .participant import Participant
 
 
 # ==================== Configuration ==================== #
