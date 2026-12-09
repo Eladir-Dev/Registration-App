@@ -10,8 +10,12 @@ PARTICIPANT_SCREENS = {
     "announcements", "announcement_detail", "maps", "profile", "settings",
 }
 ADMIN_SCREENS = {
-    "admin_dashboard", "participants", "manage_events", "manage_forms", "manage_rooms",
+    "admin_dashboard", "event_dashboard", "participants", "manage_events", "manage_forms", "manage_rooms",
     "manage_activities", "manage_announcements", "manage_attendance", "reports", "admin_settings",
+}
+EVENT_SCOPED_ADMIN_SCREENS = {
+    "event_dashboard", "participants", "manage_forms", "manage_rooms",
+    "manage_activities", "manage_attendance", "reports",
 }
 
 
@@ -30,6 +34,7 @@ class AppState:
         self.attendance = {p["email"].lower(): False for p in self.participants}
         self.profile = {"name": "", "email": "", "dietary": "None", "phone": ""}
         self.event_detail = None
+        self.selected_event = None
         self.announcement_detail = None
 
     @property
@@ -38,6 +43,8 @@ class AppState:
 
     def can_access(self, screen):
         if self.role == "admin":
+            if screen in EVENT_SCOPED_ADMIN_SCREENS and self.selected_event is None:
+                return False
             return screen in ADMIN_SCREENS
         if self.role == "participant":
             return screen in PARTICIPANT_SCREENS
@@ -78,6 +85,7 @@ class AppState:
         self.current_user = None
         self.profile.update(name="", email="", dietary="None", phone="")
         self.event_detail = None
+        self.selected_event = None
         self.announcement_detail = None
         self.screen = "welcome"
 

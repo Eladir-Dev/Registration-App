@@ -1,11 +1,13 @@
 """TriTerminal's imperative controller and role-protected screen actions."""
 
 import asyncio
+import datetime
 import logging
 import flet as ft
 from app_state import AppState
 from backend.event_queries import fetch_events
 from backend.form_queries import fetch_form_summaries
+from backend.forms import Forms
 from application_navigation import NavigationShell
 from views.auth import auth_screen, welcome_screen
 from views.dashboard import dashboard_screen
@@ -17,6 +19,7 @@ from views.admin_workspace import (
     manage_activities_screen, manage_events_screen, manage_rooms_screen, reports_screen,
 )
 from views.forms import manage_forms_screen
+from views.event_dashboard import event_dashboard
 from views.components import PAGE_BG
 
 log = logging.getLogger("app.application")
@@ -33,8 +36,12 @@ class TriTerminalApp(NavigationShell):
         self.schedule_status = "loading"
         self.schedule_error = None
         self.forms = []
-        # There is no server-verified admin session yet. Never call GET /forms
-        # with the development-only local login because the payload can contain PII.
+        self.local_form_drafts = []
+        self.forms_service_email = None
+        self.forms_email_status = "idle"
+        self.forms_email_error = None
+        # There is no server-verified admin session yet. Never load form PII or
+        # write forms/participants through Render using local development auth.
         self.backend_admin_authorized = False
         self.forms_status = "blocked"
         self.forms_error = (
@@ -55,7 +62,7 @@ class TriTerminalApp(NavigationShell):
         ))
 
     def set_auth_screen(self, screen):
-        if screen in {"welcome", "participant_login", "admin_login", "register"}:
+        if screen in {"welcome", "admin_login", "participant_login", "register"}:
             self.data.screen = screen
             self.render()
 
@@ -65,18 +72,20 @@ class TriTerminalApp(NavigationShell):
     ):
         if mode == "register":
             error = await self.data.register(
-                name, email, password, staying_overnight, accommodation, confirm_password
+                name, email, password, staying_overnight, accommodation, confirm_password,
             )
             if error:
                 return error
             self.data.screen = "participant_login"
             self.render()
-            self.notify("Your participant account is ready. Please sign in.", "Registration complete")
             return None
-        role = "admin" if mode == "admin_login" else "participant"
-        result = self.data.login(email, password, role)
+
+        expected_role = {"admin_login": "admin", "participant_login": "participant"}.get(mode)
+        if expected_role is None:
+            return "Please choose a valid sign-in option."
+        result = self.data.login(email, password, expected_role)
         if result.error:
-            log.info("Local development sign-in denied for requested role %s", role)
+            log.info("Local development sign-in denied for requested role %s", expected_role)
             return result.error
         log.info("Local development sign-in succeeded for role %s", result.user["role"])
         self.render()
@@ -87,19 +96,80 @@ class TriTerminalApp(NavigationShell):
             self.logout()
             return
         if not self.data.can_access(screen):
-            admin_only = {
-                "participants", "manage_events", "manage_forms", "manage_rooms", "manage_announcements",
-                "manage_activities", "manage_attendance", "reports", "admin_settings", "admin_dashboard",
-            }
-            self.notify("Access denied. Administrator privileges required." if screen in admin_only
-                        else "Please log in to continue.", "Access denied")
-            self.data.screen = "admin_dashboard" if self.data.role == "admin" else "dashboard" if self.data.role else "welcome"
+            if self.data.role == "admin" and screen in {
+                "event_dashboard", "participants", "manage_forms", "manage_rooms",
+                "manage_activities", "manage_attendance", "reports",
+            } and self.data.selected_event is None:
+                message = "Select an event before opening event-specific information."
+            else:
+                message = "Access denied. Administrator privileges required."
+            self.notify(message, "Access denied")
+            self.data.screen = "admin_dashboard" if self.data.role == "admin" else "dashboard"
             self.render()
             return
+        if screen in {"admin_dashboard", "manage_events", "manage_announcements", "admin_settings"}:
+            self.data.selected_event = None
         self.data.screen = screen
         self.data.event_detail = None
         self.data.announcement_detail = None
+        if screen == "manage_forms" and self.forms_email_status in {"idle", "error"}:
+            self.forms_email_status = "loading"
+            self.forms_email_error = None
+            asyncio.create_task(self._fetch_forms_service_email())
         self.render()
+
+    async def _fetch_forms_service_email(self):
+        """Use the provided read-only Forms helper to request its app email."""
+        event = self.data.selected_event
+        if event is None:
+            self.forms_email_status = "error"
+            self.forms_email_error = "Select an event before viewing form setup."
+            return
+        try:
+            form_client = Forms(user_fk=None, drive_url="", data={}, event_fk=event.get("id"))
+            self.forms_service_email = await form_client.get_app_email()
+            if not self.forms_service_email:
+                raise ValueError("The forms app-email endpoint did not return an email.")
+        except Exception:
+            log.exception("Unable to retrieve the Google service account email")
+            self.forms_service_email = None
+            self.forms_email_status = "error"
+            self.forms_email_error = "The service account email could not be retrieved. Check the Forms API endpoint and connection."
+        else:
+            self.forms_email_status = "ready"
+            self.forms_email_error = None
+        if self.data.screen == "manage_forms":
+            self.render()
+
+    async def retry_forms_service_email(self):
+        self.forms_email_status = "loading"
+        self.forms_email_error = None
+        self.render()
+        await self._fetch_forms_service_email()
+
+    def save_local_form_draft(self, sheet_url, mapping):
+        """Save only a session-local setup draft; never send POST /forms."""
+        event = self.data.selected_event
+        if event is None:
+            self.notify("Select an event before creating a form draft.", "Event required")
+            return False
+        form = Forms(
+            user_fk=None,
+            drive_url=sheet_url,
+            data=mapping,
+            event_fk=event.get("id"),
+        )
+        payload = form.to_json()
+        local_id = f"LOCAL-{len(self.local_form_drafts) + 1:03d}"
+        payload.update({
+            "local_id": local_id,
+            "status": "Local draft · not sent",
+            "mapping_summary": " · ".join(f"{key.title()}: {value}" for key, value in mapping.items()),
+        })
+        self.local_form_drafts.append(payload)
+        self.notify("Form setup saved as a local draft only. Nothing was sent to Render.", "Draft saved")
+        self.render()
+        return True
 
     async def retry_forms(self):
         """Retry only after a server-verified administrator session is available."""
@@ -151,9 +221,10 @@ class TriTerminalApp(NavigationShell):
             self.schedule_status = "error"
             self.schedule_error = "Unable to load events from the server. Please try again."
         else:
+            self._link_local_seed_records_to_backend_events(self.schedule_events)
             self.schedule_status = "ready"
             self.schedule_error = None
-        if self.data.screen in {"events", "manage_events"}:
+        if self.data.screen in {"events", "manage_events", "admin_dashboard"}:
             self.render()
 
     def logout(self):
@@ -164,9 +235,10 @@ class TriTerminalApp(NavigationShell):
         mode = self.data.screen
         if mode == "welcome":
             content = welcome_screen(
-                lambda: self.set_auth_screen("participant_login"),
                 lambda: self.set_auth_screen("admin_login"),
-                lambda: self.set_auth_screen("register"), self.page.width,
+                lambda: self.set_auth_screen("participant_login"),
+                lambda: self.set_auth_screen("register"),
+                self.page.width,
             )
         else:
             content = auth_screen(
@@ -179,6 +251,40 @@ class TriTerminalApp(NavigationShell):
                 self.set_auth_screen, self.page.width,
             )
         self.page.add(ft.SafeArea(expand=True, content=content))
+
+    def _link_local_seed_records_to_backend_events(self, events):
+        """Attach exact-name local fixtures to backend IDs; all later filtering is ID-only."""
+        by_name = {str(event.get("name")): event.get("id") for event in events
+                   if event.get("name") and event.get("id") is not None}
+        for collection in ("participants", "activities", "announcements"):
+            for row in getattr(self.data, collection):
+                if row.get("event_id", row.get("event_fk")) is None:
+                    event_id = by_name.get(str(row.get("event") or ""))
+                    if event_id is not None:
+                        row["event_id"] = event_id
+        participants_by_room = {}
+        for person in self.data.participants:
+            event_id = person.get("event_id", person.get("event_fk"))
+            room_number = person.get("room")
+            if event_id is not None and room_number and room_number != "Unassigned":
+                participants_by_room.setdefault(room_number, set()).add(str(event_id))
+        for room in self.data.rooms:
+            if room.get("event_id", room.get("event_fk")) is None:
+                linked_events = participants_by_room.get(room.get("room"), set())
+                if len(linked_events) == 1:
+                    room["event_id"] = next(iter(linked_events))
+
+    def _event_records(self, collection):
+        """Return only records whose event foreign key matches the selected event ID."""
+        event = self.data.selected_event
+        if event is None:
+            return []
+        event_id = event.get("id")
+        return [
+            row for row in getattr(self.data, collection)
+            if row.get("event_id", row.get("event_fk")) is not None
+            and str(row.get("event_id", row.get("event_fk"))) == str(event_id)
+        ]
 
     def _build_screen(self):
         screen = self.data.screen
@@ -223,16 +329,37 @@ class TriTerminalApp(NavigationShell):
         if screen == "settings":
             return settings_screen(self.data.profile, lambda: None, lambda: self.navigate("profile"))
         if screen == "admin_dashboard":
-            return admin_dashboard(self.data.events, self.data.participants, self.data.rooms,
-                                   self.data.announcements, self.data.attendance, self.navigate)
+            def announcement_date(item):
+                raw_date = str(item.get("date") or "")
+                for date_format in ("%B %d, %Y", "%Y-%m-%d", "%m/%d/%Y"):
+                    try:
+                        return datetime.datetime.strptime(raw_date, date_format)
+                    except ValueError:
+                        continue
+                return datetime.datetime.min
+
+            announcements = sorted(
+                self.data.announcements,
+                key=announcement_date,
+                reverse=True,
+            )
+            return admin_dashboard(
+                self.schedule_events, announcements, self.open_event,
+                status=self.schedule_status, error=self.schedule_error,
+                on_retry=self.retry_schedule_events,
+            )
+        if screen == "event_dashboard" and self.data.selected_event:
+            return event_dashboard(self.data.selected_event, self.navigate,
+                                   lambda: self.navigate("admin_dashboard"))
         if screen == "participants":
-            names = [event["name"] for event in self.data.events]
+            scoped_participants = self._event_records("participants")
+            names = [self.data.selected_event["name"]] if self.data.selected_event else []
             return participants_screen(
-                self.data.participants, names,
+                scoped_participants, names,
                 lambda event_names: participant_dialog(self.page, event_names, self.save_participant,
-                    participants=self.data.participants, rooms=self.data.rooms),
+                    participants=scoped_participants, rooms=self._event_records("rooms")),
                 lambda participant: participant_dialog(self.page, names, self.save_participant,
-                    participant, self.data.participants, self.data.rooms),
+                    participant, scoped_participants, self._event_records("rooms")),
                 lambda participant: confirm_delete(self.page, participant, self.delete_participant),
                 self.page.width,
             )
@@ -242,35 +369,72 @@ class TriTerminalApp(NavigationShell):
                 status=self.schedule_status,
                 error=self.schedule_error,
                 on_retry=self.retry_schedule_events,
+                on_open_event=self.open_event,
             )
-        if screen == "manage_forms":
+        if screen == "manage_forms" and self.data.selected_event:
+            event_id = self.data.selected_event.get("id")
+            scoped_forms = [form for form in self.forms if str(form.get("event_fk")) == str(event_id)]
+            local_drafts = [draft for draft in self.local_form_drafts
+                            if str(draft.get("event_fk")) == str(event_id)]
             return manage_forms_screen(
-                self.forms,
-                status=self.forms_status,
-                error=self.forms_error,
-                on_retry=self.retry_forms,
+                self.page, self.data.selected_event, scoped_forms, local_drafts,
+                status=self.forms_status, error=self.forms_error, on_retry=self.retry_forms,
+                service_email=self.forms_service_email, email_status=self.forms_email_status,
+                email_error=self.forms_email_error, on_retry_email=self.retry_forms_service_email,
+                on_create=self.save_local_form_draft,
             )
         if screen == "manage_rooms":
-            return manage_rooms_screen(self.data.rooms, self.page,
+            scoped_rooms = self._event_records("rooms")
+            return manage_rooms_screen(scoped_rooms, self.page,
                 lambda record: self.save_record("rooms", record), lambda record: self.delete_record("rooms", record))
         if screen == "manage_activities":
-            return manage_activities_screen(self.data.activities, self.page,
-                lambda record: self.save_record("activities", record), lambda record: self.delete_record("activities", record))
+            scoped_activities = self._event_records("activities")
+            selected_name = self.data.selected_event.get("name") if self.data.selected_event else None
+            return manage_activities_screen(scoped_activities, self.page,
+                lambda record: self.save_record("activities", record),
+                lambda record: self.delete_record("activities", record), selected_name)
         if screen == "manage_announcements":
             return manage_announcements_screen(self.data.announcements, self.page,
                 lambda record: self.save_record("announcements", record), lambda record: self.delete_record("announcements", record))
         if screen == "manage_attendance":
-            return manage_attendance_screen(self.data.participants, self.data.attendance, self.toggle_participant_attendance)
-        if screen == "reports":
-            return reports_screen(self.data.participants, self.data.events, self.data.rooms,
-                                  self.data.announcements, self.data.attendance)
+            scoped_participants = self._event_records("participants")
+            event_id = self.data.selected_event.get("id")
+            scoped_attendance = {
+                str(person.get("email") or "").lower(): self.data.attendance.get(
+                    self._event_attendance_key(person, event_id), False
+                )
+                for person in scoped_participants
+            }
+            return manage_attendance_screen(
+                scoped_participants, scoped_attendance,
+                self.toggle_participant_attendance, self.data.selected_event,
+            )
+        if screen == "reports" and self.data.selected_event:
+            scoped_participants = self._event_records("participants")
+            scoped_rooms = self._event_records("rooms")
+            scoped_announcements = self._event_records("announcements")
+            event_id = self.data.selected_event.get("id")
+            scoped_attendance = {
+                str(person.get("email") or "").lower(): self.data.attendance.get(
+                    self._event_attendance_key(person, event_id), False
+                )
+                for person in scoped_participants
+            }
+            return reports_screen(
+                scoped_participants, [self.data.selected_event], scoped_rooms,
+                scoped_announcements, scoped_attendance, self.data.selected_event,
+            )
         if screen == "admin_settings":
             return settings_screen(self.data.profile, lambda: None, lambda: self.navigate("admin_dashboard"))
         return ft.Text("Screen unavailable")
 
     def open_event(self, event):
-        self.data.event_detail = event
-        self.data.screen = "event_detail"
+        if not isinstance(event, dict) or event.get("id") is None:
+            self.notify("This event has no backend ID and cannot be opened safely.", "Event unavailable")
+            return
+        self.data.selected_event = dict(event)
+        self.data.event_detail = None
+        self.data.screen = "event_dashboard"
         self.render()
 
     def open_announcement(self, announcement):
@@ -284,8 +448,13 @@ class TriTerminalApp(NavigationShell):
         self.notify("You are now checked in." if self.data.attendance[key] else "You have checked out successfully.")
         self.render()
 
+    @staticmethod
+    def _event_attendance_key(participant, event_id):
+        return f"{event_id}:{str(participant.get('email') or '').lower()}"
+
     def toggle_participant_attendance(self, participant):
-        key = participant["email"].lower()
+        event_id = (self.data.selected_event or {}).get("id")
+        key = self._event_attendance_key(participant, event_id)
         self.data.attendance[key] = not self.data.attendance.get(key, False)
         self.notify(
             f'{participant["name"]} checked in locally.' if self.data.attendance[key]
@@ -295,15 +464,21 @@ class TriTerminalApp(NavigationShell):
         self.render()
 
     def save_participant(self, participant):
+        if self.data.selected_event is None:
+            self.notify("Select an event before changing its participant list.", "Event required")
+            return False
+        participant = dict(participant)
+        participant["event"] = self.data.selected_event.get("name")
+        participant["event_id"] = self.data.selected_event.get("id")
         room_number = participant.get("room", "Unassigned")
         if room_number and room_number != "Unassigned":
-            room = next((item for item in self.data.rooms if item["room"] == room_number), None)
+            room = next((item for item in self._event_records("rooms") if item["room"] == room_number), None)
             if room is None:
-                self.notify("Select a room from the local room list.", "Room unavailable")
+                self.notify("Select a room assigned to this event from the local room list.", "Room unavailable")
                 return False
             occupants = sum(
-                person["room"] == room_number and person["id"] != participant.get("id")
-                for person in self.data.participants
+                person.get("room") == room_number and person.get("id") != participant.get("id")
+                for person in self._event_records("participants")
             )
             if occupants >= int(room.get("capacity", 0)):
                 self.notify(f"{room_number} is at capacity. Choose another room.", "Room full")
@@ -319,14 +494,23 @@ class TriTerminalApp(NavigationShell):
         self.render()
 
     def save_record(self, collection, record):
+        record = dict(record)
+        if collection in {"rooms", "activities"}:
+            if self.data.selected_event is None:
+                self.notify("Select an event before editing event-specific data.", "Event required")
+                return False
+            record["event_id"] = self.data.selected_event.get("id")
+            if collection == "activities":
+                record["event"] = self.data.selected_event.get("name")
         if collection == "rooms":
             existing = next((room for room in self.data.rooms if room.get("id") == record.get("id")), None)
+            scoped_participants = self._event_records("participants")
             if existing and existing["room"] != record["room"] and any(
-                person["room"] == existing["room"] for person in self.data.participants
+                person.get("room") == existing["room"] for person in scoped_participants
             ):
                 self.notify("This room is assigned to participants. Reassign them before renaming it.", "Room is assigned")
                 return False
-            occupied = sum(person["room"] == record["room"] for person in self.data.participants)
+            occupied = sum(person.get("room") == record["room"] for person in scoped_participants)
             if int(record.get("capacity", 0)) < occupied:
                 self.notify(f"Capacity cannot be less than the {occupied} current occupant(s).", "Invalid capacity")
                 return False
@@ -340,17 +524,28 @@ class TriTerminalApp(NavigationShell):
     def delete_record(self, collection, record):
         if collection == "rooms":
             for participant in self.data.participants:
-                if participant["room"] == record["room"]:
+                same_event = str(participant.get("event_id", participant.get("event_fk"))) == str(record.get("event_id"))
+                if participant.get("room") == record.get("room") and same_event:
                     participant["room"] = "Unassigned"
         self.data.delete_record(collection, record)
         self._sync_room_availability()
         self.render()
 
     def _sync_room_availability(self):
-        """Derive local room availability from local occupancy and capacity."""
+        """Update only event-linked local room records, never across events."""
         for room in self.data.rooms:
-            count = sum(person["room"] == room["room"] for person in self.data.participants)
-            room["available"] = count < int(room.get("capacity", 0))
+            event_id = room.get("event_id", room.get("event_fk"))
+            if event_id is None:
+                continue
+            event_name = room.get("event")
+            occupants = [
+                person for person in self.data.participants
+                if person.get("room") == room.get("room")
+                and (
+                    str(person.get("event_id", person.get("event_fk"))) == str(event_id)
+                )
+            ]
+            room["available"] = len(occupants) < int(room.get("capacity", 0))
 
     def edit_profile(self):
         name = ft.TextField(label="Full name", value=self.data.profile["name"], prefix_icon=ft.Icons.PERSON_OUTLINE)

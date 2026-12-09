@@ -1,47 +1,61 @@
 """Administrator dashboard and in-memory operational management screens."""
 
+import datetime
 import flet as ft
 from views.components import BLUE, GREEN, MUTED, NAVY, TEXT, card, heading, local_data_notice, pill
 
 
-def admin_dashboard(events, participants, rooms, announcements, attendance, navigate):
-    checked = sum(bool(value) for value in attendance.values())
-    stats = [
-        ("Participants", len(participants), ft.Icons.GROUPS, BLUE),
-        ("Upcoming events", len(events), ft.Icons.CALENDAR_MONTH, ft.Colors.PURPLE_700),
-        ("Available rooms", sum(room["available"] for room in rooms), ft.Icons.HOTEL, GREEN),
-        ("Checked in", checked, ft.Icons.CHECK_CIRCLE_OUTLINE, ft.Colors.ORANGE_700),
-    ]
-    cards = [ft.Container(width=225, content=card(ft.Row(spacing=12, controls=[
-        ft.Icon(icon, size=24, color=color),
-        ft.Column(tight=True, spacing=3, controls=[ft.Text(str(value), size=24, weight=ft.FontWeight.BOLD, color=TEXT), ft.Text(label, size=12, color=MUTED)]),
-    ]))) for label, value, icon, color in stats]
-    shortcuts = [
-        ("Manage Participants", "participants", ft.Icons.GROUPS),
-        ("Manage Events", "manage_events", ft.Icons.CALENDAR_MONTH),
-        ("Manage Forms", "manage_forms", ft.Icons.DYNAMIC_FORM),
-        ("Manage Rooms", "manage_rooms", ft.Icons.HOTEL),
-        ("Manage Activities", "manage_activities", ft.Icons.EVENT_NOTE),
-        ("Announcements", "manage_announcements", ft.Icons.CAMPAIGN),
-        ("Attendance", "manage_attendance", ft.Icons.FACT_CHECK),
-        ("Reports & Statistics", "reports", ft.Icons.QUERY_STATS),
-    ]
-    return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=20, controls=[
-        heading("Admin Dashboard", "Event operations overview"),
-        ft.Row(wrap=True, spacing=14, run_spacing=14, controls=cards),
-        card(ft.Column(tight=True, spacing=14, controls=[
-            ft.Text("Operations", size=18, weight=ft.FontWeight.BOLD, color=TEXT),
-            ft.Row(wrap=True, spacing=10, run_spacing=10, controls=[
-                ft.OutlinedButton(content=label, icon=icon, on_click=lambda e, target=target: navigate(target))
-                for label, target, icon in shortcuts
-            ]),
-        ])),
-        card(ft.Column(tight=True, spacing=8, controls=[
-            ft.Row(spacing=8, controls=[ft.Icon(ft.Icons.NOTIFICATIONS_NONE, color=BLUE), ft.Text("Latest announcement", size=17, weight=ft.FontWeight.BOLD, color=TEXT)]),
-            ft.Text(announcements[0]["title"] if announcements else "No announcements published", size=15, color=NAVY),
-            ft.Text(announcements[0]["summary"] if announcements else "Create an announcement to inform participants.", size=13, color=MUTED),
-        ])),
+def admin_dashboard(events, announcements, on_open_event, *, status="ready", error=None, on_retry=None):
+    """Admin landing page: upcoming selectable backend events and latest notices."""
+    controls = [heading("Admin Dashboard", "Upcoming events and the latest announcements")]
+    if status == "loading":
+        controls.append(card(ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=12, controls=[
+            ft.ProgressRing(), ft.Text("Loading events…", color=MUTED),
+        ])))
+    elif status == "error":
+        controls.append(card(ft.Column(tight=True, spacing=10, controls=[
+            ft.Text(error or "Unable to load events from the server.", color=MUTED),
+            ft.Button(content="Try again", icon=ft.Icons.REFRESH, on_click=on_retry),
+        ])))
+    else:
+        today = datetime.date.today()
+        upcoming = []
+        for event in events:
+            try:
+                event_date = datetime.date.fromisoformat(str(event.get("date") or ""))
+            except ValueError:
+                continue
+            if event_date >= today:
+                upcoming.append(event)
+        event_cards = []
+        for event in upcoming:
+            details = [ft.Text(str(value), size=13, color=MUTED)
+                       for value in (event.get("date"), event.get("time"), event.get("location")) if value]
+            event_cards.append(ft.Container(width=310, content=card(ft.Column(tight=True, spacing=10, controls=[
+                ft.Text(event.get("name") or "Unnamed Event", size=17, weight=ft.FontWeight.BOLD, color=NAVY),
+                *details,
+                ft.OutlinedButton(content="Open event dashboard", icon=ft.Icons.ARROW_FORWARD,
+                    disabled=event.get("id") is None,
+                    on_click=lambda e, item=event: on_open_event(item)),
+            ]), padding=17)))
+        controls.extend([
+            ft.Text("Upcoming events", size=19, weight=ft.FontWeight.BOLD, color=TEXT),
+            ft.Row(wrap=True, spacing=14, run_spacing=14, controls=event_cards)
+            if event_cards else card(ft.Text("There are no upcoming events with a valid start date.", color=MUTED)),
+        ])
+
+    latest = list(announcements or [])[:3]
+    announcement_cards = [card(ft.Column(tight=True, spacing=5, controls=[
+        ft.Row(spacing=8, controls=[ft.Icon(ft.Icons.NOTIFICATIONS_NONE, color=BLUE),
+            ft.Text(item.get("title") or "Announcement", size=16, weight=ft.FontWeight.BOLD, color=NAVY)]),
+        ft.Text(item.get("date") or "", size=12, color=MUTED),
+        ft.Text(item.get("summary") or "", size=13, color=TEXT),
+    ])) for item in latest]
+    controls.extend([
+        ft.Text("Latest announcements · local test data", size=19, weight=ft.FontWeight.BOLD, color=TEXT),
+        *(announcement_cards or [card(ft.Text("No announcements are available.", color=MUTED))]),
     ])
+    return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=16, controls=controls)
 
 
 def _record_dialog(page, title, fields, on_save, record=None):
@@ -136,54 +150,41 @@ def _manager_screen(title, subtitle, rows, label_fn, fields, page, on_save, on_d
     ])
 
 
-def manage_events_screen(events, *, status="ready", error=None, on_retry=None):
-    """Show the live event collection; this integration intentionally stays read-only."""
+def manage_events_screen(events, *, status="ready", error=None, on_retry=None, on_open_event=None):
+    """Show the read-only event collection and open its event-scoped dashboard."""
     controls = [heading("Manage Events", "Live event information from the backend", pill("Read only"))]
-
     if status == "loading":
-        controls.append(card(ft.Row(
-            alignment=ft.MainAxisAlignment.CENTER,
-            spacing=14,
-            controls=[ft.ProgressRing(), ft.Text("Loading events…", size=15, color=MUTED)],
-        )))
+        controls.append(card(ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=14,
+            controls=[ft.ProgressRing(), ft.Text("Loading events…", size=15, color=MUTED)])))
     elif status == "error":
-        controls.append(card(ft.Column(
-            tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=12,
-            controls=[
-                ft.Text(error or "Unable to load events from the server.", size=15, color=MUTED),
-                ft.Button(content="Try again", on_click=on_retry),
-            ],
-        )))
+        controls.append(card(ft.Column(tight=True, spacing=12, controls=[
+            ft.Text(error or "Unable to load events from the server.", size=15, color=MUTED),
+            ft.Button(content="Try again", on_click=on_retry),
+        ])))
     elif not events:
         controls.append(card(ft.Text("No events are currently available.", size=15, color=MUTED)))
     else:
         for event in events:
-            details = []
             date_parts = [str(value) for value in (event.get("date"), event.get("end_date")) if value]
             if len(date_parts) == 2 and date_parts[0] == date_parts[1]:
                 date_parts = date_parts[:1]
+            details = []
             if date_parts:
-                details.append(ft.Row(spacing=8, controls=[
-                    ft.Icon(ft.Icons.CALENDAR_TODAY, size=17, color=BLUE),
-                    ft.Text(" – ".join(date_parts), size=14, color=MUTED),
-                ]))
+                details.append(ft.Row(spacing=8, controls=[ft.Icon(ft.Icons.CALENDAR_TODAY, size=17, color=BLUE),
+                    ft.Text(" – ".join(date_parts), size=14, color=MUTED)]))
             if event.get("time"):
-                details.append(ft.Row(spacing=8, controls=[
-                    ft.Icon(ft.Icons.SCHEDULE, size=17, color=BLUE),
-                    ft.Text(str(event["time"]), size=14, color=MUTED),
-                ]))
+                details.append(ft.Row(spacing=8, controls=[ft.Icon(ft.Icons.SCHEDULE, size=17, color=BLUE),
+                    ft.Text(str(event["time"]), size=14, color=MUTED)]))
             if event.get("location"):
-                details.append(ft.Row(spacing=8, controls=[
-                    ft.Icon(ft.Icons.LOCATION_ON, size=17, color=BLUE),
-                    ft.Text(str(event["location"]), size=14, color=MUTED),
-                ]))
+                details.append(ft.Row(spacing=8, controls=[ft.Icon(ft.Icons.LOCATION_ON, size=17, color=BLUE),
+                    ft.Text(str(event["location"]), size=14, color=MUTED)]))
             controls.append(card(ft.Column(tight=True, spacing=12, controls=[
                 ft.Text(event.get("name") or "Unnamed Event", size=17, weight=ft.FontWeight.BOLD, color=NAVY),
                 *details,
+                ft.OutlinedButton(content="Open event dashboard", icon=ft.Icons.ARROW_FORWARD,
+                    disabled=event.get("id") is None or on_open_event is None,
+                    on_click=lambda e, item=event: on_open_event(item)),
             ])))
-
     return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=14, controls=controls)
 
 
@@ -196,17 +197,18 @@ def manage_rooms_screen(rooms, page, on_save, on_delete):
     return screen
 
 
-def manage_activities_screen(activities, page, on_save, on_delete):
+def manage_activities_screen(activities, page, on_save, on_delete, selected_event=None):
+    event_choices = [selected_event] if selected_event else None
     fields = [
         ("activity", "Activity name", None),
-        ("event", "Associated event", None),
+        ("event", "Associated event", event_choices),
         ("scheduled", "Date and time", None),
         ("location", "Location", None),
         ("description", "Description", None),
     ]
     screen = _manager_screen(
         "Manage Activities",
-        "Maintain the session's activity schedule",
+        f"Maintain activities for {selected_event}" if selected_event else "Maintain the session's activity schedule",
         activities,
         lambda item: (item["activity"], f'{item["event"]} · {item["scheduled"]} · {item["location"]}'),
         fields, page, on_save, on_delete, "Add Activity",
@@ -222,46 +224,67 @@ def manage_announcements_screen(announcements, page, on_save, on_delete):
         lambda x: (x["title"], f'{x["date"]} · {x["tag"]} · {x["summary"]}'), fields, page, on_save, on_delete, "Publish")
 
 
-def manage_attendance_screen(participants, attendance, on_toggle):
-    rows = []
-    for person in participants:
-        checked = attendance.get(person["email"].lower(), False)
-        rows.append(card(ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-            ft.Column(expand=True, tight=True, spacing=3, controls=[
-                ft.Text(person["name"], weight=ft.FontWeight.BOLD, color=TEXT),
-                ft.Text(f'{person["event"]} · {person["email"]}', size=12, color=MUTED),
-            ]),
-            ft.Row(tight=True, spacing=8, controls=[pill("Checked in" if checked else "Not checked in", color=GREEN if checked else MUTED),
-                ft.OutlinedButton(content="Check out" if checked else "Check in", on_click=lambda e, p=person: on_toggle(p))]),
-        ])))
+def manage_attendance_screen(participants, attendance, on_toggle, selected_event=None):
+    search = ft.TextField(hint_text="Search participants by name or email", prefix_icon=ft.Icons.SEARCH, expand=True)
+    results = ft.Column(spacing=10)
+
+    def update_results(update_control=True):
+        query = (search.value or "").strip().casefold()
+        matching = [person for person in participants
+                    if query in str(person.get("name") or "").casefold()
+                    or query in str(person.get("email") or "").casefold()]
+        rows = []
+        for person in matching:
+            checked = attendance.get(str(person.get("email") or "").lower(), False)
+            rows.append(card(ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                ft.Column(expand=True, tight=True, spacing=3, controls=[
+                    ft.Text(person.get("name") or "Unnamed participant", weight=ft.FontWeight.BOLD, color=TEXT),
+                    ft.Text(person.get("email") or "", size=12, color=MUTED),
+                ]),
+                ft.Row(tight=True, spacing=8, controls=[
+                    pill("Checked in" if checked else "Not checked in", color=GREEN if checked else MUTED),
+                    ft.OutlinedButton(content="Check out" if checked else "Check in",
+                        on_click=lambda e, p=person: on_toggle(p)),
+                ]),
+            ])))
+        results.controls = rows or [card(ft.Text("No matching participants.", color=MUTED))]
+        if update_control and results.page is not None:
+            results.update()
+
+    search.on_change = lambda e: update_results()
+    update_results(update_control=False)
+    scope = f" · {selected_event.get('name')}" if selected_event else ""
     return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=12, controls=[
-        heading("Manage Attendance", "Monitor participant check-ins and check-outs"),
+        heading("Manage Attendance", f"Search and monitor this event's check-ins and check-outs{scope}"),
         local_data_notice("Check-in and check-out records"),
-        *(rows or [card(ft.Text("No participants are registered yet.", color=MUTED))]),
+        card(ft.Column(tight=True, spacing=12, controls=[search, results])),
     ])
 
 
-def reports_screen(participants, events, rooms, announcements, attendance):
-    checked = sum(bool(attendance.get(person["email"].lower(), False)) for person in participants)
-    stats = [("Participants", len(participants)), ("Events", len(events)),
-             ("Rooms available", sum(bool(room["available"]) for room in rooms)),
-             ("Checked in", checked), ("Attendance rate", f"{round(checked * 100 / len(participants)) if participants else 0}%"),
+def reports_screen(participants, events, rooms, announcements, attendance, selected_event=None):
+    checked = sum(bool(attendance.get(str(person.get("email") or "").lower(), False)) for person in participants)
+    stats = [("Participants", len(participants)), ("Selected event", len(events)),
+             ("Rooms available", sum(bool(room.get("available")) for room in rooms)),
+             ("Checked in", checked),
+             ("Attendance rate", f"{round(checked * 100 / len(participants)) if participants else 0}%"),
              ("Announcements", len(announcements))]
     tiles = [ft.Container(width=220, content=card(ft.Column(tight=True, spacing=5, controls=[
         ft.Text(str(value), size=26, weight=ft.FontWeight.BOLD, color=NAVY), ft.Text(label, size=13, color=MUTED),
     ]))) for label, value in stats]
     attendance_rows = []
     for person in participants:
-        checked_in = attendance.get(person["email"].lower(), False)
+        checked_in = attendance.get(str(person.get("email") or "").lower(), False)
         attendance_rows.append(ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-            ft.Text(person["name"], color=TEXT),
+            ft.Text(person.get("name") or "Unnamed participant", color=TEXT),
             pill("Checked in" if checked_in else "Not checked in", color=GREEN if checked_in else MUTED),
         ]))
+    subtitle = selected_event.get("name") if selected_event else "Event-specific session summary"
     return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=18, controls=[
-        heading("Reports & Statistics", "Live summary from this session's event data"),
+        heading("Reports & Statistics", subtitle),
+        local_data_notice("Event reports"),
         ft.Row(wrap=True, spacing=14, run_spacing=14, controls=tiles),
         card(ft.Column(tight=True, spacing=10, controls=[
             ft.Text("Attendance by participant", size=18, weight=ft.FontWeight.BOLD, color=TEXT),
-            *attendance_rows,
+            *(attendance_rows or [ft.Text("No participants are assigned to this event.", color=MUTED)]),
         ])),
     ])

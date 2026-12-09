@@ -10,20 +10,31 @@ PARTICIPANT_NAV = [
     ("profile", "Profile", ft.Icons.ACCOUNT_CIRCLE), ("settings", "Settings", ft.Icons.SETTINGS),
     ("logout", "Logout", ft.Icons.LOGOUT),
 ]
-ADMIN_NAV = [
-    ("admin_dashboard", "Admin Home", ft.Icons.DASHBOARD), ("participants", "Participants", ft.Icons.GROUPS),
-    ("manage_events", "Events", ft.Icons.CALENDAR_MONTH), ("manage_forms", "Forms", ft.Icons.DYNAMIC_FORM),
+ADMIN_ROOT_NAV = [
+    ("admin_dashboard", "Admin Home", ft.Icons.DASHBOARD),
+    ("manage_events", "Events", ft.Icons.CALENDAR_MONTH),
+    ("manage_announcements", "Updates", ft.Icons.CAMPAIGN),
+    ("admin_settings", "Settings", ft.Icons.SETTINGS),
+    ("logout", "Logout", ft.Icons.LOGOUT),
+]
+ADMIN_EVENT_NAV = [
+    ("event_dashboard", "Event Overview", ft.Icons.DASHBOARD),
+    ("participants", "Participants", ft.Icons.GROUPS),
     ("manage_rooms", "Rooms", ft.Icons.HOTEL),
     ("manage_activities", "Activities", ft.Icons.EVENT_NOTE),
-    ("manage_announcements", "Updates", ft.Icons.CAMPAIGN), ("manage_attendance", "Attendance", ft.Icons.FACT_CHECK),
-    ("reports", "Reports", ft.Icons.QUERY_STATS), ("admin_settings", "Settings", ft.Icons.SETTINGS),
+    ("manage_attendance", "Attendance", ft.Icons.FACT_CHECK),
+    ("manage_forms", "Forms", ft.Icons.DYNAMIC_FORM),
+    ("reports", "Reports", ft.Icons.QUERY_STATS),
+    ("admin_dashboard", "Admin Home", ft.Icons.HOME),
     ("logout", "Logout", ft.Icons.LOGOUT),
 ]
 
 
 class NavigationShell:
     def _nav_items(self):
-        return ADMIN_NAV if self.data.role == "admin" else PARTICIPANT_NAV
+        if self.data.role == "admin":
+            return ADMIN_EVENT_NAV if self.data.selected_event else ADMIN_ROOT_NAV
+        return PARTICIPANT_NAV
 
     def _show_navigation_menu(self):
         def choose(destination):

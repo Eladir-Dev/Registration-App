@@ -2,7 +2,7 @@
 
 import re
 import flet as ft
-from auth_service import ADMIN_EMAIL, ADMIN_PASSWORD, PARTICIPANT_EMAIL, PARTICIPANT_PASSWORD
+from auth_service import ADMIN_EMAIL, ADMIN_PASSWORD
 from views.components import NAVY, TEXT, MUTED, card, action_button
 
 
@@ -24,7 +24,7 @@ def _brand():
     )
 
 
-def welcome_screen(on_participant_login, on_admin_login, on_register, screen_width=None):
+def welcome_screen(on_admin_login, on_participant_login, on_register, screen_width=None):
     card_width = min(440, max(280, (screen_width or 468) - 28))
     welcome_card = card(
         ft.Column(
@@ -48,7 +48,15 @@ def welcome_screen(on_participant_login, on_admin_login, on_register, screen_wid
                     "Everything you need for a smooth event experience.",
                     size=15, color=MUTED, text_align=ft.TextAlign.CENTER,
                 ),
-                action_button("Participant Login", ft.Icons.LOGIN, on_participant_login),
+                ft.FilledButton(
+                    content="Participant Login",
+                    icon=ft.Icons.LOGIN,
+                    icon_color=ft.Colors.WHITE,
+                    color=ft.Colors.WHITE,
+                    bgcolor=NAVY,
+                    on_click=on_participant_login,
+                    style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=10)),
+                ),
                 ft.OutlinedButton(
                     content="Administrator Login",
                     icon=ft.Icons.ADMIN_PANEL_SETTINGS,
@@ -56,12 +64,16 @@ def welcome_screen(on_participant_login, on_admin_login, on_register, screen_wid
                     on_click=on_admin_login,
                     style=ft.ButtonStyle(color=NAVY, shape=ft.RoundedRectangleBorder(radius=10)),
                 ),
-                ft.TextButton(content="Register as a participant", icon=ft.Icons.PERSON_ADD_ALT_1, on_click=on_register),
+                ft.TextButton(
+                    content="Register as a participant",
+                    icon=ft.Icons.PERSON_ADD,
+                    on_click=on_register,
+                ),
                 ft.Divider(color=ft.Colors.BLUE_GREY_100),
                 ft.Column(tight=True, spacing=5, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[
                     ft.Text("DEVELOPMENT ONLY · LOCAL TEST ACCOUNTS", size=11, weight=ft.FontWeight.BOLD, color=MUTED),
                     ft.Text(f"Admin: {ADMIN_EMAIL} / {ADMIN_PASSWORD}", size=11, color=MUTED, text_align=ft.TextAlign.CENTER),
-                    ft.Text(f"Participant: {PARTICIPANT_EMAIL} / {PARTICIPANT_PASSWORD}", size=11, color=MUTED, text_align=ft.TextAlign.CENTER),
+                    ft.Text("Participant: participant@triterminal.test / User123!", size=11, color=MUTED, text_align=ft.TextAlign.CENTER),
                 ]),
             ],
         ),
@@ -141,7 +153,7 @@ def auth_screen(mode, on_submit, on_back, screen_width=None):
     if registering:
         links.append(ft.TextButton(content="Already registered? Participant Login", on_click=lambda: on_back("participant_login")))
     elif admin_login:
-        links.append(ft.TextButton(content="Use Participant Login", on_click=lambda: on_back("participant_login")))
+        pass
     else:
         links.extend([
             ft.TextButton(content="New participant? Register", on_click=lambda: on_back("register")),
