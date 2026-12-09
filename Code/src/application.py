@@ -7,7 +7,7 @@ import flet as ft
 import httpx2 as httpx
 from app_state import AppState
 from backend.event_queries import create_event as create_backend_event, fetch_events
-from backend.form_queries import fetch_form_summaries
+from backend.form_queries import fetch_form_summaries, sanitize_form_record
 from backend.forms import Forms
 from backend import API_BASE_URL
 from backend.http_client import request_json, response_detail
@@ -37,17 +37,13 @@ class TriTerminalApp(NavigationShell):
         self.schedule_status = "loading"
         self.schedule_error = None
         self.forms = []
-        self.local_form_drafts = []
         self.forms_service_email = None
         self.forms_email_status = "idle"
         self.forms_email_error = None
         # Temporary test-data mode; disable before connecting this app to real form data.
         self.backend_admin_authorized = True
-        self.forms_status = "blocked"
-        self.forms_error = (
-            "Live forms are paused until the backend verifies administrator permissions. "
-            "No registration data has been loaded."
-        )
+        self.forms_status = "idle"
+        self.forms_error = None
         self.backend_rooms = []
         self.rooms_status = "idle"
         self.rooms_error = None
@@ -138,6 +134,10 @@ class TriTerminalApp(NavigationShell):
             self.forms_email_status = "loading"
             self.forms_email_error = None
             asyncio.create_task(self._fetch_forms_service_email())
+        if screen == "manage_forms" and self.forms_status in {"blocked", "idle", "error"}:
+            self.forms_status = "loading"
+            self.forms_error = None
+            asyncio.create_task(self._fetch_forms())
         self.render()
 
     async def _fetch_forms_service_email(self):
@@ -169,27 +169,45 @@ class TriTerminalApp(NavigationShell):
         self.render()
         await self._fetch_forms_service_email()
 
-    def save_local_form_draft(self, sheet_url, mapping):
-        """Save only a session-local setup draft; never send POST /forms."""
+    async def save_form(self, sheet_url, mapping):
+        """Create a Forms model and persist it using POST /forms."""
         event = self.data.selected_event
         if event is None:
-            self.notify("Select an event before creating a form draft.", "Event required")
+            self.notify("Select an event before creating a form.", "Event required")
             return False
+        if not self.backend_admin_authorized:
+            self.notify("Form creation is disabled for this session.", "Not authorized")
+            return False
+        current_user = self.data.current_user or {}
+        user_fk = current_user.get("id_pk")
+        if user_fk is None:
+            self.notify("The signed-in user has no backend ID.", "Account unavailable")
+            return False
+
         form = Forms(
-            user_fk=None,
+            user_fk=user_fk,
             drive_url=sheet_url,
             data=mapping,
             event_fk=event.get("id"),
         )
-        payload = form.to_json()
-        local_id = f"LOCAL-{len(self.local_form_drafts) + 1:03d}"
-        payload.update({
-            "local_id": local_id,
-            "status": "Local draft · not sent",
-            "mapping_summary": " · ".join(f"{key.title()}: {value}" for key, value in mapping.items()),
-        })
-        self.local_form_drafts.append(payload)
-        self.notify("Form setup saved as a local draft only. Nothing was sent to Render.", "Draft saved")
+        try:
+            saved_record = await form.save_async()
+            if not isinstance(saved_record, dict) or saved_record.get("id_pk") is None:
+                raise RuntimeError("The backend did not return the saved form ID.")
+            summary = sanitize_form_record({**form.to_json(), **saved_record})
+        except (httpx.HTTPError, ValueError, RuntimeError) as error:
+            log.exception("Unable to create form in the backend")
+            detail = response_detail(error) if isinstance(error, httpx.HTTPError) else str(error)
+            self.notify(f"The form could not be saved to the backend: {detail}", "Backend error")
+            return False
+
+        self.forms = [
+            item for item in self.forms
+            if str(item.get("id_pk")) != str(summary.get("id_pk"))
+        ]
+        self.forms.append(summary)
+        self.forms_status = "ready"
+        self.forms_error = None
         self.render()
         return True
 
@@ -386,7 +404,7 @@ class TriTerminalApp(NavigationShell):
         await self._fetch_backend_event_data("activities")
 
     async def retry_forms(self):
-        """Retry only after a server-verified administrator session is available."""
+        """Retry loading form summaries when the current test-mode gate permits."""
         if not self.backend_admin_authorized:
             self.forms_status = "blocked"
             self.forms_error = (
@@ -398,13 +416,15 @@ class TriTerminalApp(NavigationShell):
         await self._fetch_forms()
 
     async def _fetch_forms(self):
-        """Load safe summaries only after backend administrator authorization."""
+        """Load sanitized form summaries when the current gate permits."""
         if not self.backend_admin_authorized:
             self.forms_status = "blocked"
             self.forms_error = (
                 "Live forms are paused until the backend verifies administrator permissions. "
                 "No registration data has been loaded."
             )
+            if self.data.screen == "manage_forms":
+                self.render()
             return
         self.forms_status = "loading"
         self.forms_error = None
@@ -682,14 +702,12 @@ class TriTerminalApp(NavigationShell):
         if screen == "manage_forms" and self.data.selected_event:
             event_id = self.data.selected_event.get("id")
             scoped_forms = [form for form in self.forms if str(form.get("event_fk")) == str(event_id)]
-            local_drafts = [draft for draft in self.local_form_drafts
-                            if str(draft.get("event_fk")) == str(event_id)]
             return manage_forms_screen(
-                self.page, self.data.selected_event, scoped_forms, local_drafts,
+                self.page, self.data.selected_event, scoped_forms,
                 status=self.forms_status, error=self.forms_error, on_retry=self.retry_forms,
                 service_email=self.forms_service_email, email_status=self.forms_email_status,
                 email_error=self.forms_email_error, on_retry_email=self.retry_forms_service_email,
-                on_create=self.save_local_form_draft,
+                on_create=self.save_form,
             )
         if screen == "manage_rooms":
             return manage_rooms_screen(

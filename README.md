@@ -28,7 +28,7 @@ TriTerminal es una aplicación para el registro y las operaciones de eventos. In
 - **Lenguaje:** Python 3.12 o posterior.
 - **Interfaz:** Flet.
 - **Dependencias:** Flet, httpx2, requests, openpyxl y rich.
-- **Datos:** participantes, habitaciones y actividades se consultan y modifican mediante la API; anuncios, asistencia y borradores de formularios permanecen en memoria durante la sesión.
+- **Datos:** participantes, habitaciones, actividades y formularios se consultan/guardan mediante la API; anuncios y asistencia permanecen en memoria durante la sesión.
 
 ```text
 Registration-App/
@@ -108,10 +108,10 @@ Las cuentas nuevas reciben el rol de participante. La autenticación local y las
 
 ## Datos y limitaciones
 
-- Las cuentas locales se conservan en las preferencias de Flet. Los cambios de anuncios y asistencia, además de los borradores de formularios, se mantienen en memoria y se pierden al cerrar la aplicación.
+- Las cuentas locales se conservan en las preferencias de Flet. Los cambios de anuncios y asistencia se mantienen en memoria y se pierden al cerrar la aplicación.
 - El esquema actual de la API de habitaciones no incluye capacidad; el de actividades solo incluye área y descripción, no fecha ni hora.
 - Los eventos se consultan desde la API, pero su administración desde la interfaz es de solo lectura.
-- La consulta de resúmenes de formularios está habilitada temporalmente para datos de prueba; crear un formulario todavía solo guarda un borrador local.
+- La consulta y creación de formularios están habilitadas temporalmente para datos de prueba. Crear un formulario envía su ID de usuario, evento, URL de Google Sheets y mapeo de columnas a la API; el participante se importa por separado.
 - Para producción se requiere autenticación y autorización verificadas por el servidor, además de almacenamiento persistente.
 
 ## Equipo

@@ -33,6 +33,7 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from rich.console import Console
 from .participant import Participant
+from .http_client import request_json
 
 logger = logging.getLogger(__name__)
 CACHE_DIR = Path(__file__).resolve().parent / "cache"
@@ -160,7 +161,30 @@ class Forms():
         else:
             updated_record = self._request("PUT", f"{self.url}/{self.id_pk}", json=payload)
 
-        logger.info("Save successful: %s", updated_record)
+        logger.info("Save successful for form ID %s", self.id_pk)
+        return updated_record
+
+    async def save_async(self):
+        """Save the form without blocking the async UI event loop."""
+        payload = self.to_json()
+        if self.id_pk is None:
+            updated_record = await request_json("POST", self.url, json=payload)
+            if not isinstance(updated_record, dict) or updated_record.get("id_pk") is None:
+                raise RuntimeError(
+                    "The backend did not return a created form record with an ID. "
+                    "The create request may have succeeded; reconcile it before retrying."
+                )
+            self.id_pk = updated_record["id_pk"]
+        else:
+            updated_record = await request_json(
+                "PUT",
+                f"{self.url}/{self.id_pk}",
+                json=payload,
+            )
+            if updated_record is None:
+                updated_record = self.to_json()
+
+        logger.info("Save successful for form ID %s", self.id_pk)
         return updated_record
 
     def delete(self):

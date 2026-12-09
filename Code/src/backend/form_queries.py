@@ -1,7 +1,6 @@
 """Read-only form summaries with privacy-safe decoding for the admin UI.
 
-Live retrieval is intentionally gated in the controller until the Render API
-validates administrator authorization. Raw registration fields never leave this
+The controller gates live retrieval. Raw registration fields never leave this
 module's sanitizer and are never returned to a screen.
 """
 
@@ -62,7 +61,7 @@ def sanitize_form_record(record):
 async def fetch_form_summaries():
     """Read GET /forms and immediately reduce records to safe summaries.
 
-    Call only after the backend enforces authenticated administrator access.
+    Call only when the controller's current authorization gate permits it.
     """
     try:
         records = await request_json("GET", f"{API_BASE_URL.rstrip('/')}/forms")

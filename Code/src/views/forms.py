@@ -1,19 +1,20 @@
-"""Event-scoped Manage Forms screen with local-only draft creation."""
+"""Event-scoped Manage Forms screen with backend form creation."""
 
+import inspect
 import re
 import flet as ft
 
 from views.components import BLUE, MUTED, NAVY, card, heading, pill
 
 
-def _create_draft_dialog(page, event, on_create):
+def _create_form_dialog(page, event, on_create):
     sheet_url = ft.TextField(label="Google Sheet URL", hint_text="Paste the sheet URL", keyboard_type=ft.KeyboardType.URL)
     name_column = ft.TextField(label="Name column (required)", hint_text="Column letter, e.g. B")
     email_column = ft.TextField(label="Email column (required)", hint_text="Column letter, e.g. C")
     phone_column = ft.TextField(label="Phone column (optional)", hint_text="Column letter, e.g. D")
     error = ft.Text("", size=13, color=ft.Colors.RED_700)
 
-    def save_draft():
+    async def save_form(e=None):
         url = (sheet_url.value or "").strip()
         if not url or not re.match(r"^https://", url, re.IGNORECASE):
             error.value = "Enter a valid HTTPS Google Sheet URL."
@@ -33,13 +34,16 @@ def _create_draft_dialog(page, event, on_create):
             error.value = "Column mappings must use spreadsheet column letters."
             error.update()
             return
-        if on_create(url, mapping) is False:
+        result = on_create(url, mapping)
+        if inspect.isawaitable(result):
+            result = await result
+        if result is False:
             return
         page.pop_dialog()
 
     page.show_dialog(ft.AlertDialog(
         modal=True,
-        title=ft.Text("Create Form Draft"),
+        title=ft.Text("Create Form"),
         content=ft.Column(tight=True, spacing=10, controls=[
             ft.Text(f"For {event.get('name') or 'selected event'} · Event ID {event.get('id')}",
                     size=13, color=MUTED),
@@ -52,20 +56,20 @@ def _create_draft_dialog(page, event, on_create):
         ]),
         actions=[
             ft.TextButton(content="Cancel", on_click=lambda: page.pop_dialog()),
-            ft.Button(content="Save local draft", icon=ft.Icons.SAVE, on_click=save_draft),
+            ft.Button(content="Save to backend", icon=ft.Icons.SAVE, on_click=save_form),
         ],
         actions_alignment=ft.MainAxisAlignment.END,
     ))
 
 
 def manage_forms_screen(
-    page, event, forms, local_drafts, *, status="blocked", error=None, on_retry=None,
+    page, event, forms, *, status="blocked", error=None, on_retry=None,
     service_email=None, email_status="idle", email_error=None, on_retry_email=None, on_create=None,
 ):
-    """Never retrieve registration PII or write live forms using local-only auth."""
+    """Create backend form records and display sanitized form summaries."""
     controls = [heading("Manage Forms", "Registration sheet setup for this event", ft.Button(
         content="Create Form", icon=ft.Icons.ADD,
-        on_click=lambda: _create_draft_dialog(page, event, on_create),
+        on_click=lambda: _create_form_dialog(page, event, on_create),
     ))]
     controls.append(card(ft.Column(tight=True, spacing=10, controls=[
         ft.Text("Google service account", size=16, weight=ft.FontWeight.BOLD, color=NAVY),
@@ -80,18 +84,6 @@ def manage_forms_screen(
         ]),
         ft.Text(email_error or "", size=12, color=ft.Colors.RED_700, visible=email_status == "error"),
     ])))
-    if local_drafts:
-        controls.append(ft.Text("Local drafts · not sent to the backend", size=17,
-                                weight=ft.FontWeight.BOLD, color=NAVY))
-        for draft in local_drafts:
-            controls.append(card(ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                ft.Column(tight=True, spacing=4, controls=[
-                    ft.Text(f"Draft {draft['local_id']}", size=15, weight=ft.FontWeight.BOLD, color=NAVY),
-                    ft.Text(f"Event ID: {draft.get('event_fk')} · {draft.get('mapping_summary')}", size=13, color=MUTED),
-                ]),
-                pill("Local draft", color=BLUE),
-            ])))
-
     controls.append(ft.Text("Backend forms", size=17, weight=ft.FontWeight.BOLD, color=NAVY))
     if status == "loading":
         controls.append(card(ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=12, controls=[
@@ -115,8 +107,8 @@ def manage_forms_screen(
                 pill(form.get("status") or "Status unavailable"),
             ])))
     controls.append(card(ft.Text(
-        "Live creation and participant importing are disabled until the Render API verifies administrator permissions. "
-        "Saving here creates only an in-memory draft; it does not call Forms.create() or create_participant().",
+        "Creating a form saves its Google Sheet URL and column mapping to the backend. "
+        "Participant import is a separate action.",
         size=13, color=MUTED,
     )))
     return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=14, controls=controls)

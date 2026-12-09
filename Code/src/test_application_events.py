@@ -129,5 +129,66 @@ class BackendEventCrudTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.data.activities[0]["id"], 41)
 
 
+class BackendFormCreationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.app = TriTerminalApp.__new__(TriTerminalApp)
+        self.app.data = SimpleNamespace(
+            selected_event={"id": 5, "name": "Test Event"},
+            current_user={"id_pk": 7},
+            screen="manage_forms",
+        )
+        self.app.backend_admin_authorized = True
+        self.app.forms = []
+        self.app.forms_status = "loading"
+        self.app.forms_error = None
+        self.app.render = Mock()
+        self.app.notify = Mock()
+
+    async def test_form_create_sends_backend_fields_and_caches_only_summary(self):
+        backend_record = {
+            "id_pk": 51,
+            "user_fk": 7,
+            "event_fk": 5,
+            "data": {"name": "A", "email": "B"},
+            "drive_url": "https://docs.google.com/spreadsheets/d/private-sheet",
+        }
+        with patch(
+            "backend.forms.request_json",
+            new=AsyncMock(return_value=backend_record),
+        ) as request:
+            result = await self.app.save_form(
+                "https://docs.google.com/spreadsheets/d/private-sheet",
+                {"name": "A", "email": "B"},
+            )
+
+        self.assertTrue(result)
+        self.assertEqual(request.await_args.args[0], "POST")
+        payload = request.await_args.kwargs["json"]
+        self.assertEqual(payload["user_fk"], 7)
+        self.assertEqual(payload["event_fk"], 5)
+        self.assertEqual(payload["data"], {"name": "A", "email": "B"})
+        self.assertEqual(payload["drive_url"], backend_record["drive_url"])
+        self.assertEqual(self.app.forms, [{
+            "id_pk": 51,
+            "event_fk": 5,
+            "status": "Ready for review",
+        }])
+        self.assertEqual(self.app.forms_status, "ready")
+
+    async def test_form_create_without_backend_id_is_not_reported_as_success(self):
+        with patch(
+            "backend.forms.request_json",
+            new=AsyncMock(return_value={"event_fk": 5}),
+        ), patch("application.log.exception"):
+            result = await self.app.save_form(
+                "https://docs.google.com/spreadsheets/d/private-sheet",
+                {"name": "A", "email": "B"},
+            )
+
+        self.assertFalse(result)
+        self.assertEqual(self.app.forms, [])
+        self.app.notify.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
