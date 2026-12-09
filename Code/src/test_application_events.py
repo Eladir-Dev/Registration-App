@@ -1,7 +1,7 @@
 import datetime
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from application import TriTerminalApp
 
@@ -40,6 +40,93 @@ class EventCreationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(datetime.datetime.fromisoformat(payload["start_time"]), expected_start)
         self.assertEqual(datetime.datetime.fromisoformat(payload["end_time"]), expected_end)
         self.assertIsNone(datetime.datetime.fromisoformat(payload["created_date"]).tzinfo)
+
+
+class BackendEventCrudTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.app = TriTerminalApp.__new__(TriTerminalApp)
+        self.app.data = SimpleNamespace(
+            selected_event={"id": 5, "name": "Test Event"},
+            participants=[],
+            rooms=[],
+            activities=[],
+        )
+        self.app.schedule_events = [{"id": 5, "name": "Test Event"}]
+        self.app.backend_areas = [{
+            "id": 9,
+            "event_id": 5,
+            "location": "Main Hall",
+            "description": "Test area",
+            "option": "Main Hall (Area #9)",
+        }]
+        self.app.backend_rooms = []
+        self.app.render = Mock()
+        self.app.notify = Mock()
+
+    async def test_participant_create_sends_backend_foreign_keys(self):
+        room = {
+            "id": 12,
+            "room": "Bedroom",
+            "option": "Bedroom · Main Hall (Room #12)",
+            "event_id": 5,
+        }
+        self.app.backend_rooms = [room]
+        self.app.data.rooms = [room]
+        with patch(
+            "application.request_json",
+            new=AsyncMock(return_value={"id_pk": 21}),
+        ) as request:
+            result = await self.app.save_participant({
+                "id": None,
+                "name": "Test User",
+                "email": "test@example.com",
+                "room": "Bedroom · Main Hall (Room #12)",
+            })
+
+        self.assertTrue(result)
+        self.assertEqual(request.await_args.args[0], "POST")
+        payload = request.await_args.kwargs["json"]
+        self.assertEqual(payload["event_fk"], 5)
+        self.assertEqual(payload["room_fk"], 12)
+        self.assertEqual(self.app.data.participants[0]["id"], 21)
+
+    async def test_room_create_sends_only_supported_api_fields(self):
+        with patch(
+            "application.request_json",
+            new=AsyncMock(return_value={"id_pk": 31}),
+        ) as request:
+            result = await self.app.save_record("rooms", {
+                "room": "Bedroom",
+                "area": "Main Hall (Area #9)",
+                "description": "",
+            })
+
+        self.assertTrue(result)
+        payload = request.await_args.kwargs["json"]
+        self.assertEqual(payload, {
+            "area_fk": 9,
+            "type": "Bedroom",
+            "description": None,
+        })
+        self.assertEqual(self.app.data.rooms[0]["id"], 31)
+
+    async def test_activity_create_uses_area_and_description_schema(self):
+        with patch(
+            "application.request_json",
+            new=AsyncMock(return_value={"id_pk": 41}),
+        ) as request:
+            result = await self.app.save_record("activities", {
+                "area": "Main Hall (Area #9)",
+                "description": "Opening activity",
+            })
+
+        self.assertTrue(result)
+        self.assertEqual(request.await_args.args[0], "POST")
+        self.assertEqual(request.await_args.kwargs["json"], {
+            "area_fk": 9,
+            "description": "Opening activity",
+        })
+        self.assertEqual(self.app.data.activities[0]["id"], 41)
 
 
 if __name__ == "__main__":

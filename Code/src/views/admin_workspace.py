@@ -1,6 +1,7 @@
 """Administrator dashboard and in-memory operational management screens."""
 
 import datetime
+import inspect
 import flet as ft
 from views.components import BLUE, GREEN, MUTED, NAVY, TEXT, card, heading, local_data_notice, pill
 
@@ -59,12 +60,17 @@ def admin_dashboard(events, announcements, on_open_event, *, status="ready", err
 
 
 def _record_dialog(page, title, fields, on_save, record=None):
-    """Fields are (key, label, optional choices); all records stay in memory."""
+    """Fields are (key, label, optional choices, required)."""
     editing = record is not None
     inputs = {}
+    required_keys = set()
     controls = []
-    for key, label, choices in fields:
+    for field in fields:
+        key, label, choices = field[:3]
+        required = field[3] if len(field) > 3 else True
         current = record.get(key, "") if editing else ""
+        if required:
+            required_keys.add(key)
         if key == "available" and editing:
             current = "Available" if current else "Assigned"
         if choices:
@@ -76,26 +82,19 @@ def _record_dialog(page, title, fields, on_save, record=None):
         controls.append(field)
     error = ft.Text("", size=13, color=ft.Colors.RED_700)
 
-    def save():
+    async def save(e=None):
         values = {key: control.value for key, control in inputs.items()}
-        if any(not str(value or "").strip() for value in values.values()):
+        if any(not str(values.get(key) or "").strip() for key in required_keys):
             error.value = "Complete all required fields."
             error.update()
             return
         if "available" in values:
             values["available"] = values.pop("available") == "Available"
-        if "capacity" in values:
-            try:
-                values["capacity"] = int(values["capacity"])
-                if values["capacity"] < 1:
-                    raise ValueError
-            except ValueError:
-                error.value = "Capacity must be a positive whole number."
-                error.update()
-                return
         if editing:
             values["id"] = record["id"]
         saved = on_save(values)
+        if inspect.isawaitable(saved):
+            saved = await saved
         if saved is False:
             return
         page.pop_dialog()
@@ -110,9 +109,12 @@ def _record_dialog(page, title, fields, on_save, record=None):
 
 
 def _delete_confirmation(page, title, description, on_delete):
-    def remove():
-        on_delete()
-        page.pop_dialog()
+    async def remove(e=None):
+        deleted = on_delete()
+        if inspect.isawaitable(deleted):
+            deleted = await deleted
+        if deleted is not False:
+            page.pop_dialog()
     page.show_dialog(ft.AlertDialog(
         modal=True, title=ft.Text(title), content=ft.Text(description),
         actions=[ft.TextButton(content="Cancel", on_click=lambda: page.pop_dialog()),
@@ -121,7 +123,8 @@ def _delete_confirmation(page, title, description, on_delete):
     ))
 
 
-def _manager_screen(title, subtitle, rows, label_fn, fields, page, on_save, on_delete, add_label="Add", add_disabled=False):
+def _manager_screen(title, subtitle, rows, label_fn, fields, page, on_save, on_delete,
+                    add_label="Add", add_disabled=False, actions_disabled=False):
     cards = []
     for row in rows:
         cards.append(card(ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -132,8 +135,10 @@ def _manager_screen(title, subtitle, rows, label_fn, fields, page, on_save, on_d
                 ]),
                 ft.Row(tight=True, spacing=0, controls=[
                     ft.IconButton(icon=ft.Icons.EDIT_OUTLINED, tooltip="Edit", icon_color=BLUE,
+                                  disabled=actions_disabled,
                                   on_click=lambda e, item=row: _record_dialog(page, f"Edit {title.rstrip('s')}", fields, on_save, item)),
                     ft.IconButton(icon=ft.Icons.DELETE_OUTLINE, tooltip="Delete", icon_color=ft.Colors.RED_700,
+                        disabled=actions_disabled,
                         on_click=lambda e, item=row: _delete_confirmation(page, "Delete this item?", label_fn(item)[0], lambda: on_delete(item))),
                 ]),
             ])))
@@ -327,12 +332,18 @@ def manage_events_screen(
     return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=14, controls=controls)
 
 
-def manage_rooms_screen(rooms, page, on_save, on_delete, status="ready", error=None, on_retry=None):
-    fields = [("room", "Room number", None), ("building", "Building", None), ("capacity", "Capacity", None)]
-    screen = _manager_screen("Manage Rooms", "Track room inventory and availability", rooms,
-        lambda x: (x["room"], f'{x["building"]} · Capacity {x["capacity"]} · {"Available" if x.get("available") else "Full"}'),
-        fields, page, on_save, on_delete, "Add Room", add_disabled=status != "ready")
-    if status == "loading":
+def manage_rooms_screen(rooms, areas, page, on_save, on_delete, status="loading", error=None, on_retry=None):
+    area_choices = [area["option"] for area in areas]
+    fields = [
+        ("room", "Room type", None),
+        ("area", "Area", area_choices),
+        ("description", "Description", None, False),
+    ]
+    screen = _manager_screen("Manage Rooms", "Rooms linked to this event", rooms,
+        lambda x: (x["room"], f'{x["building"]} · {x["description"] or "No additional description"}'),
+        fields, page, on_save, on_delete, "Add Room", add_disabled=status != "ready" or not areas,
+        actions_disabled=status != "ready" or not areas)
+    if status in {"idle", "loading"}:
         notice = card(ft.Text("Loading rooms from the backend...", color=MUTED))
         screen.controls = [screen.controls[0], notice]
     elif status == "error":
@@ -340,26 +351,35 @@ def manage_rooms_screen(rooms, page, on_save, on_delete, status="ready", error=N
         if on_retry:
             controls.append(ft.Button(content="Try again", icon=ft.Icons.REFRESH, on_click=on_retry))
         screen.controls = [screen.controls[0], card(ft.Column(tight=True, spacing=10, controls=controls))]
+    elif not areas:
+        screen.controls = [screen.controls[0], card(ft.Text("No areas are assigned to this event.", color=MUTED))]
     return screen
 
 
-def manage_activities_screen(activities, page, on_save, on_delete, selected_event=None):
-    event_choices = [selected_event] if selected_event else None
+def manage_activities_screen(activities, areas, page, on_save, on_delete, selected_event=None,
+                             status="loading", error=None, on_retry=None):
+    area_choices = [area["option"] for area in areas]
     fields = [
-        ("activity", "Activity name", None),
-        ("event", "Associated event", event_choices),
-        ("scheduled", "Date and time", None),
-        ("location", "Location", None),
-        ("description", "Description", None),
+        ("description", "Activity description", None, False),
+        ("area", "Event area", area_choices),
     ]
     screen = _manager_screen(
         "Manage Activities",
-        f"Maintain activities for {selected_event}" if selected_event else "Maintain the session's activity schedule",
+        f"Activities for {selected_event}" if selected_event else "Activities attached to event areas",
         activities,
-        lambda item: (item["activity"], f'{item["event"]} · {item["scheduled"]} · {item["location"]}'),
-        fields, page, on_save, on_delete, "Add Activity",
+        lambda item: (item["activity"], item["area"]),
+        fields, page, on_save, on_delete, "Add Activity", add_disabled=status != "ready" or not areas,
+        actions_disabled=status != "ready" or not areas,
     )
-    screen.controls.insert(1, local_data_notice("Activities"))
+    if status in {"idle", "loading"}:
+        screen.controls = [screen.controls[0], card(ft.Text("Loading activities from the backend...", color=MUTED))]
+    elif status == "error":
+        controls = [ft.Text(error or "Unable to load activities from the backend.", color=MUTED)]
+        if on_retry:
+            controls.append(ft.Button(content="Try again", icon=ft.Icons.REFRESH, on_click=on_retry))
+        screen.controls = [screen.controls[0], card(ft.Column(tight=True, spacing=10, controls=controls))]
+    elif not areas:
+        screen.controls = [screen.controls[0], card(ft.Text("No areas are assigned to this event.", color=MUTED))]
     return screen
 
 

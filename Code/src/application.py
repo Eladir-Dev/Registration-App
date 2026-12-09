@@ -5,12 +5,10 @@ import datetime
 import logging
 import flet as ft
 import httpx2 as httpx
-import requests
 from app_state import AppState
 from backend.event_queries import create_event as create_backend_event, fetch_events
 from backend.form_queries import fetch_form_summaries
 from backend.forms import Forms
-from backend.room import Room
 from backend import API_BASE_URL
 from backend.http_client import request_json, response_detail
 from application_navigation import NavigationShell
@@ -33,10 +31,8 @@ log = logging.getLogger("app.application")
 class TriTerminalApp(NavigationShell):
     def __init__(self, page, auth_service):
         self.page = page
-        # Account identity comes from the backend; privileged CRUD remains disabled
-        # until the backend provides server-verified authorization.
+        # Account identity and event operations use the configured backend API.
         self.data = AppState(auth_service)
-        self._sync_room_availability()
         self.schedule_events = []
         self.schedule_status = "loading"
         self.schedule_error = None
@@ -55,6 +51,16 @@ class TriTerminalApp(NavigationShell):
         self.backend_rooms = []
         self.rooms_status = "idle"
         self.rooms_error = None
+        self.backend_areas = []
+        self.backend_resource_status = {
+            "participants": "idle",
+            "activities": "idle",
+        }
+        self.backend_resource_errors = {
+            "participants": None,
+            "activities": None,
+        }
+        self.backend_resource_event_ids = {}
         page.title = "TriTerminal"
         page.padding = 0
         page.bgcolor = PAGE_BG
@@ -121,8 +127,13 @@ class TriTerminalApp(NavigationShell):
         self.data.screen = screen
         self.data.event_detail = None
         self.data.announcement_detail = None
-        if screen == "manage_rooms" and self.rooms_status in {"idle", "error"}:
-            asyncio.create_task(self._fetch_backend_rooms())
+        if screen == "manage_rooms" and self._backend_data_needs_refresh("rooms"):
+            asyncio.create_task(self._fetch_backend_event_data("rooms"))
+        if screen == "participants":
+            if self._backend_data_needs_refresh("participants"):
+                asyncio.create_task(self._fetch_backend_event_data("participants"))
+        if screen == "manage_activities" and self._backend_data_needs_refresh("activities"):
+            asyncio.create_task(self._fetch_backend_event_data("activities"))
         if screen == "manage_forms" and self.forms_email_status in {"idle", "error"}:
             self.forms_email_status = "loading"
             self.forms_email_error = None
@@ -183,54 +194,196 @@ class TriTerminalApp(NavigationShell):
         return True
 
     @staticmethod
-    def _normalize_backend_room(record):
-        """Map the backend room schema into the room screen's presentation fields."""
-        record = dict(record)
-        room_id = record.get("id_pk", record.get("id"))
-        room_number = record.get("room") or record.get("room_number") or record.get("type") or "Unnamed room"
-        building = record.get("building") or record.get("description") or "Building not specified"
-        try:
-            capacity = int(record.get("capacity", 2))
-        except (TypeError, ValueError):
-            capacity = 2
-        available = record.get("available")
-        if not isinstance(available, bool):
-            available = True
+    async def _fetch_backend_list(resource):
+        records = await request_json("GET", f"{API_BASE_URL.rstrip('/')}/{resource}")
+        if not isinstance(records, list) or any(not isinstance(record, dict) for record in records):
+            raise ValueError(f"The {resource} endpoint returned an invalid list.")
+        return records
+
+    @staticmethod
+    def _normalize_backend_area(record):
+        area_id = record.get("id_pk")
+        location = str(record.get("location") or f"Area {area_id}")
         return {
-            "id": room_id,
-            "room": str(room_number),
-            "building": str(building),
-            "capacity": capacity,
-            "available": available,
-            "area_fk": record.get("area_fk"),
-            "event_fk": record.get("event_fk"),
+            "id": area_id,
+            "event_id": record.get("event_fk"),
+            "location": location,
+            "description": record.get("description") or "",
+            "option": f"{location} (Area #{area_id})",
         }
 
-    async def _fetch_backend_rooms(self):
-        self.rooms_status = "loading"
-        self.rooms_error = None
-        self.render()
-        try:
-            records = await request_json("GET", f"{API_BASE_URL.rstrip('/')}/rooms")
-            if not isinstance(records, list):
-                raise ValueError("The rooms endpoint did not return a list.")
-            self.backend_rooms = [
-                self._normalize_backend_room(record)
-                for record in records
-                if isinstance(record, dict)
-            ]
-            self.rooms_status = "ready"
+    def _area_for_id(self, area_id):
+        return next(
+            (area for area in self.backend_areas if str(area.get("id")) == str(area_id)),
+            None,
+        )
+
+    def _event_areas(self):
+        event_id = (self.data.selected_event or {}).get("id")
+        return [
+            area for area in self.backend_areas
+            if str(area.get("event_id")) == str(event_id)
+        ]
+
+    def _event_name(self, event_id):
+        events = [*self.schedule_events]
+        if self.data.selected_event:
+            events.append(self.data.selected_event)
+        event = next((item for item in events if str(item.get("id")) == str(event_id)), None)
+        return event.get("name", "Unknown event") if event else "Unknown event"
+
+    def _normalize_backend_room(self, record):
+        area = self._area_for_id(record.get("area_fk"))
+        room_type = str(record.get("type") or "Unspecified room")
+        building = area["location"] if area else "Unknown area"
+        room_id = record.get("id_pk")
+        return {
+            "id": room_id,
+            "room": room_type,
+            "building": building,
+            "option": f"{room_type} · {building} (Room #{room_id})",
+            "area": area["option"] if area else "",
+            "area_fk": record.get("area_fk"),
+            "event_id": area.get("event_id") if area else None,
+            "description": record.get("description") or "",
+        }
+
+    def _normalize_backend_participant(self, record):
+        room = next(
+            (item for item in self.backend_rooms
+             if str(item.get("id")) == str(record.get("room_fk"))),
+            None,
+        )
+        return {
+            "id": record.get("id_pk"),
+            "event_id": record.get("event_fk"),
+            "event": self._event_name(record.get("event_fk")),
+            "user_fk": record.get("user_fk"),
+            "room_fk": record.get("room_fk"),
+            "room": room["room"] if room else "Unassigned",
+            "room_option": room["option"] if room else "Unassigned",
+            "name": record.get("name") or "",
+            "email": record.get("email") or "",
+            "phone": record.get("phone"),
+            "checkin": record.get("checkin"),
+            "checkout": record.get("checkout"),
+            "extra_info": record.get("extra_info"),
+        }
+
+    def _normalize_backend_activity(self, record):
+        area = self._area_for_id(record.get("area_fk"))
+        description = record.get("description") or ""
+        activity_id = record.get("id_pk")
+        return {
+            "id": activity_id,
+            "event_id": area.get("event_id") if area else None,
+            "area_fk": record.get("area_fk"),
+            "area": area["option"] if area else "",
+            "activity": description or f"Activity #{activity_id}",
+            "description": description,
+        }
+
+    def _backend_data_needs_refresh(self, resource):
+        event_id = (self.data.selected_event or {}).get("id")
+        if resource == "rooms":
+            status = self.rooms_status
+        else:
+            status = self.backend_resource_status[resource]
+        return (
+            status in {"idle", "error"}
+            or str(self.backend_resource_event_ids.get(resource)) != str(event_id)
+        )
+
+    async def _fetch_backend_event_data(self, resource):
+        event = self.data.selected_event
+        if event is None:
+            return
+        event_id = event.get("id")
+        self.backend_resource_event_ids[resource] = event_id
+        if resource == "rooms":
+            self.rooms_status = "loading"
             self.rooms_error = None
-        except (httpx.HTTPError, ValueError) as error:
-            log.exception("Unable to load rooms from the backend")
+            self.data.rooms = []
             self.backend_rooms = []
-            self.rooms_status = "error"
-            self.rooms_error = f"Unable to load rooms from the backend: {error}"
-        if self.data.screen == "manage_rooms":
+        else:
+            self.backend_resource_status[resource] = "loading"
+            self.backend_resource_errors[resource] = None
+            setattr(self.data, resource, [])
+        self.backend_resource_event_ids[resource] = event_id
+        self.render()
+
+        try:
+            area_records = await self._fetch_backend_list("area")
+            room_records = None
+            participant_records = None
+            activity_records = None
+            if resource in {"rooms", "participants"}:
+                room_records = await self._fetch_backend_list("rooms")
+            if resource == "participants":
+                participant_records = await self._fetch_backend_list("participants")
+            elif resource == "activities":
+                activity_records = await self._fetch_backend_list("activities")
+            if str((self.data.selected_event or {}).get("id")) != str(event_id):
+                return
+
+            self.backend_areas = [
+                self._normalize_backend_area(record) for record in area_records
+            ]
+            if room_records is not None:
+                self.backend_rooms = [
+                    self._normalize_backend_room(record) for record in room_records
+                ]
+                self.data.rooms = self.backend_rooms
+                self.rooms_status = "ready"
+                self.rooms_error = None
+                self.backend_resource_event_ids["rooms"] = event_id
+            if participant_records is not None:
+                self.data.participants = [
+                    self._normalize_backend_participant(record)
+                    for record in participant_records
+                    if str(record.get("event_fk")) == str(event_id)
+                ]
+            if activity_records is not None:
+                self.data.activities = [
+                    self._normalize_backend_activity(record)
+                    for record in activity_records
+                    if str(
+                        (self._area_for_id(record.get("area_fk")) or {}).get("event_id")
+                    ) == str(event_id)
+                ]
+        except (httpx.HTTPError, ValueError) as error:
+            if str((self.data.selected_event or {}).get("id")) != str(event_id):
+                return
+            log.exception("Unable to load backend %s", resource)
+            detail = response_detail(error) if isinstance(error, httpx.HTTPError) else str(error)
+            message = f"Unable to load {resource} from the backend: {detail}"
+            if resource == "rooms":
+                self.backend_rooms = []
+                self.data.rooms = []
+                self.rooms_status = "error"
+                self.rooms_error = message
+            else:
+                setattr(self.data, resource, [])
+                self.backend_resource_status[resource] = "error"
+                self.backend_resource_errors[resource] = message
+        else:
+            if resource == "rooms":
+                self.rooms_status = "ready"
+                self.rooms_error = None
+            else:
+                self.backend_resource_status[resource] = "ready"
+                self.backend_resource_errors[resource] = None
+        if self.data.screen in {"participants", "manage_rooms", "manage_activities"}:
             self.render()
 
     async def retry_backend_rooms(self):
-        await self._fetch_backend_rooms()
+        await self._fetch_backend_event_data("rooms")
+
+    async def retry_backend_participants(self):
+        await self._fetch_backend_event_data("participants")
+
+    async def retry_backend_activities(self):
+        await self._fetch_backend_event_data("activities")
 
     async def retry_forms(self):
         """Retry only after a server-verified administrator session is available."""
@@ -511,6 +664,9 @@ class TriTerminalApp(NavigationShell):
                     participant, scoped_participants, self._event_records("rooms")),
                 lambda participant: confirm_delete(self.page, participant, self.delete_participant),
                 self.page.width,
+                status=self.backend_resource_status["participants"],
+                error=self.backend_resource_errors["participants"],
+                on_retry=self.retry_backend_participants,
             )
         if screen == "manage_events":
             return manage_events_screen(
@@ -537,7 +693,8 @@ class TriTerminalApp(NavigationShell):
             )
         if screen == "manage_rooms":
             return manage_rooms_screen(
-                self.backend_rooms,
+                self._event_records("rooms"),
+                self._event_areas(),
                 self.page,
                 lambda record: self.save_record("rooms", record),
                 lambda record: self.delete_record("rooms", record),
@@ -548,9 +705,12 @@ class TriTerminalApp(NavigationShell):
         if screen == "manage_activities":
             scoped_activities = self._event_records("activities")
             selected_name = self.data.selected_event.get("name") if self.data.selected_event else None
-            return manage_activities_screen(scoped_activities, self.page,
+            return manage_activities_screen(scoped_activities, self._event_areas(), self.page,
                 lambda record: self.save_record("activities", record),
-                lambda record: self.delete_record("activities", record), selected_name)
+                lambda record: self.delete_record("activities", record), selected_name,
+                status=self.backend_resource_status["activities"],
+                error=self.backend_resource_errors["activities"],
+                on_retry=self.retry_backend_activities)
         if screen == "manage_announcements":
             return manage_announcements_screen(self.data.announcements, self.page,
                 lambda record: self.save_record("announcements", record), lambda record: self.delete_record("announcements", record))
@@ -621,155 +781,197 @@ class TriTerminalApp(NavigationShell):
         )
         self.render()
 
-    def save_participant(self, participant):
+    async def save_participant(self, participant):
         if self.data.selected_event is None:
             self.notify("Select an event before changing its participant list.", "Event required")
             return False
         participant = dict(participant)
-        participant["event"] = self.data.selected_event.get("name")
-        participant["event_id"] = self.data.selected_event.get("id")
-        room_number = participant.get("room", "Unassigned")
-        if room_number and room_number != "Unassigned":
-            room = next((item for item in self._event_records("rooms") if item["room"] == room_number), None)
-            if room is None:
-                self.notify("Select a room assigned to this event from the local room list.", "Room unavailable")
-                return False
-            occupants = sum(
-                person.get("room") == room_number and person.get("id") != participant.get("id")
-                for person in self._event_records("participants")
-            )
-            if occupants >= int(room.get("capacity", 0)):
-                self.notify(f"{room_number} is at capacity. Choose another room.", "Room full")
-                return False
-        self.data.save_participant(participant)
-        self._sync_room_availability()
+        room_number = participant.get("room") or "Unassigned"
+        room = next(
+            (item for item in self._event_records("rooms")
+             if item.get("option", item["room"]) == room_number),
+            None,
+        ) if room_number != "Unassigned" else None
+        if room_number != "Unassigned" and room is None:
+            self.notify("Select a room belonging to this event.", "Room unavailable")
+            return False
+
+        existing = next(
+            (item for item in self._event_records("participants")
+             if str(item.get("id")) == str(participant.get("id"))),
+            None,
+        )
+        event_id = self.data.selected_event.get("id")
+        payload = {
+            "event_fk": event_id,
+            "user_fk": existing.get("user_fk") if existing else None,
+            "room_fk": room.get("id") if room else None,
+            "name": participant["name"],
+            "email": participant["email"],
+            "phone": existing.get("phone") if existing else None,
+            "checkin": existing.get("checkin") if existing else None,
+            "checkout": existing.get("checkout") if existing else None,
+            "extra_info": existing.get("extra_info") if existing else None,
+        }
+        participant_id = existing.get("id") if existing else None
+        method = "PUT" if participant_id is not None else "POST"
+        url = f"{API_BASE_URL.rstrip('/')}/participants"
+        if participant_id is not None:
+            url = f"{url}/{participant_id}"
+        try:
+            saved = await request_json(method, url, json=payload)
+            if not isinstance(saved, dict):
+                raise ValueError("The participants endpoint returned an invalid record.")
+            if saved.get("id_pk") is None:
+                if participant_id is None:
+                    raise RuntimeError("The backend did not return the new participant ID.")
+                saved["id_pk"] = participant_id
+            normalized = self._normalize_backend_participant({**payload, **saved})
+        except (httpx.HTTPError, ValueError, RuntimeError) as error:
+            log.exception("Unable to save participant to the backend")
+            detail = response_detail(error) if isinstance(error, httpx.HTTPError) else str(error)
+            self.notify(f"The participant could not be saved: {detail}", "Backend error")
+            return False
+
+        self.data.participants = [
+            item for item in self.data.participants
+            if str(item.get("id")) != str(normalized.get("id"))
+        ]
+        self.data.participants.append(normalized)
         self.render()
         return True
 
-    def delete_participant(self, participant):
-        self.data.delete_participant(participant)
-        self._sync_room_availability()
-        self.render()
-
-    def save_record(self, collection, record):
-        record = dict(record)
-        if collection == "rooms":
-            if self.data.selected_event is None:
-                self.notify("Select an event before editing room data.", "Event required")
-                return False
-            try:
-                capacity = int(record.get("capacity", 0))
-                if capacity < 1:
-                    raise ValueError
-            except (TypeError, ValueError):
-                self.notify("Capacity must be a positive whole number.", "Invalid capacity")
-                return False
-
-            existing = next(
-                (room for room in self.backend_rooms if str(room.get("id")) == str(record.get("id"))),
-                None,
+    async def delete_participant(self, participant):
+        participant_id = participant.get("id")
+        if participant_id is None:
+            self.notify("This participant has no backend ID and cannot be deleted.", "Invalid participant")
+            return False
+        try:
+            await request_json(
+                "DELETE",
+                f"{API_BASE_URL.rstrip('/')}/participants/{participant_id}",
             )
-            try:
-                room = Room(
-                    area_fk=existing.get("area_fk") if existing and existing.get("area_fk") is not None
-                    else self.data.selected_event.get("id"),
-                    room_type=str(record["room"]).strip(),
-                    description=str(record["building"]).strip(),
-                    id_pk=record.get("id"),
-                )
-                room.save()
-            except (requests.exceptions.RequestException, ValueError, RuntimeError) as error:
-                log.exception("Unable to save room to the backend")
-                self.notify(f"The room could not be saved to the backend: {error}", "Backend error")
-                return False
+        except httpx.HTTPError as error:
+            log.exception("Unable to delete participant from the backend")
+            self.notify(
+                f"The participant could not be deleted: {response_detail(error)}",
+                "Backend error",
+            )
+            return False
+        self.data.participants = [
+            item for item in self.data.participants
+            if str(item.get("id")) != str(participant_id)
+        ]
+        self.render()
+        return True
 
-            saved = self._normalize_backend_room({
-                "id_pk": room.id_pk,
-                "type": room.type,
-                "description": room.description,
-                "area_fk": room.area_fk,
-                "capacity": capacity,
-                "available": True,
-            })
-            if existing:
-                index = next(
-                    (i for i, item in enumerate(self.backend_rooms)
-                     if str(item.get("id")) == str(record.get("id"))),
-                    None,
-                )
-                if index is not None:
-                    self.backend_rooms[index] = saved
-            else:
-                self.backend_rooms.append(saved)
-            asyncio.create_task(self._fetch_backend_rooms())
-            self.render()
-            return True
-
+    async def save_record(self, collection, record):
+        record = dict(record)
         if collection in {"rooms", "activities"}:
             if self.data.selected_event is None:
                 self.notify("Select an event before editing event-specific data.", "Event required")
                 return False
-            record["event_id"] = self.data.selected_event.get("id")
-            if collection == "activities":
-                record["event"] = self.data.selected_event.get("name")
-        if collection == "rooms":
-            existing = next((room for room in self.data.rooms if room.get("id") == record.get("id")), None)
-            scoped_participants = self._event_records("participants")
-            if existing and existing["room"] != record["room"] and any(
-                person.get("room") == existing["room"] for person in scoped_participants
-            ):
-                self.notify("This room is assigned to participants. Reassign them before renaming it.", "Room is assigned")
+            area = next(
+                (item for item in self._event_areas()
+                 if item["option"] == record.get("area")),
+                None,
+            )
+            if area is None:
+                self.notify("Select an area assigned to this event.", "Area unavailable")
                 return False
-            occupied = sum(person.get("room") == record["room"] for person in scoped_participants)
-            if int(record.get("capacity", 0)) < occupied:
-                self.notify(f"Capacity cannot be less than the {occupied} current occupant(s).", "Invalid capacity")
+            if collection == "rooms":
+                resource = "rooms"
+                endpoint = "rooms"
+                payload = {
+                    "area_fk": area["id"],
+                    "type": str(record.get("room") or "").strip(),
+                    "description": (record.get("description") or "").strip() or None,
+                }
+            else:
+                resource = "activities"
+                endpoint = "activities"
+                payload = {
+                    "area_fk": area["id"],
+                    "description": (record.get("description") or "").strip() or None,
+                }
+            if collection == "rooms" and not payload["type"]:
+                self.notify("Enter a value for the required backend fields.", "Invalid record")
                 return False
-            record["available"] = occupied < int(record["capacity"])
-        self.data.save_record(collection, record)
-        if collection == "rooms":
-            self._sync_room_availability()
+            record_id = record.get("id")
+            method = "PUT" if record_id is not None else "POST"
+            url = f"{API_BASE_URL.rstrip('/')}/{endpoint}"
+            if record_id is not None:
+                url = f"{url}/{record_id}"
+            try:
+                saved = await request_json(method, url, json=payload)
+                if not isinstance(saved, dict):
+                    if record_id is None:
+                        raise ValueError(f"The {resource} endpoint returned an invalid record.")
+                    saved = {"id_pk": record_id, **payload}
+                if saved.get("id_pk") is None:
+                    raise RuntimeError(f"The backend did not return the {resource} ID.")
+            except (httpx.HTTPError, ValueError, RuntimeError) as error:
+                log.exception("Unable to save %s to the backend", resource)
+                detail = response_detail(error) if isinstance(error, httpx.HTTPError) else str(error)
+                self.notify(f"The {resource[:-1]} could not be saved: {detail}", "Backend error")
+                return False
+
+            if resource == "rooms":
+                normalized = self._normalize_backend_room({**payload, **saved})
+                self.backend_rooms = [
+                    item for item in self.backend_rooms
+                    if str(item.get("id")) != str(normalized.get("id"))
+                ]
+                self.backend_rooms.append(normalized)
+                self.data.rooms = self.backend_rooms
+            else:
+                normalized = self._normalize_backend_activity({**payload, **saved})
+                self.data.activities = [
+                    item for item in self.data.activities
+                    if str(item.get("id")) != str(normalized.get("id"))
+                ]
+                self.data.activities.append(normalized)
+        else:
+            self.data.save_record(collection, record)
         self.render()
         return True
 
-    def delete_record(self, collection, record):
-        if collection == "rooms":
+    async def delete_record(self, collection, record):
+        if collection in {"rooms", "activities"}:
+            endpoint = "rooms" if collection == "rooms" else "activities"
+            record_id = record.get("id")
+            if record_id is None:
+                self.notify("This record has no backend ID and cannot be deleted.", "Invalid record")
+                return False
             try:
-                room = Room(
-                    area_fk=record.get("area_fk") or self.data.selected_event.get("id"),
-                    room_type=str(record["room"]).strip(),
-                    description=str(record["building"]).strip(),
-                    id_pk=record.get("id"),
+                await request_json(
+                    "DELETE",
+                    f"{API_BASE_URL.rstrip('/')}/{endpoint}/{record_id}",
                 )
-                room.delete()
-            except (requests.exceptions.RequestException, ValueError, RuntimeError) as error:
-                log.exception("Unable to delete room from the backend")
-                self.notify(f"The room could not be deleted from the backend: {error}", "Backend error")
-                return
-            self.backend_rooms = [
-                item for item in self.backend_rooms
-                if str(item.get("id")) != str(record.get("id"))
-            ]
-            asyncio.create_task(self._fetch_backend_rooms())
-            self.render()
-            return
-        self.data.delete_record(collection, record)
+            except httpx.HTTPError as error:
+                log.exception("Unable to delete %s from the backend", collection)
+                self.notify(
+                    f"The {collection[:-1]} could not be deleted: {response_detail(error)}",
+                    "Backend error",
+                )
+                return False
+            if collection == "rooms":
+                self.backend_rooms = [
+                    item for item in self.backend_rooms
+                    if str(item.get("id")) != str(record_id)
+                ]
+                self.data.rooms = self.backend_rooms
+            else:
+                self.data.activities = [
+                    item for item in self.data.activities
+                    if str(item.get("id")) != str(record_id)
+                ]
+        elif collection == "participants":
+            return await self.delete_participant(record)
+        else:
+            self.data.delete_record(collection, record)
         self.render()
-
-    def _sync_room_availability(self):
-        """Update only event-linked local room records, never across events."""
-        for room in self.data.rooms:
-            event_id = room.get("event_id", room.get("event_fk"))
-            if event_id is None:
-                continue
-            event_name = room.get("event")
-            occupants = [
-                person for person in self.data.participants
-                if person.get("room") == room.get("room")
-                and (
-                    str(person.get("event_id", person.get("event_fk"))) == str(event_id)
-                )
-            ]
-            room["available"] = len(occupants) < int(room.get("capacity", 0))
+        return True
 
     def edit_profile(self):
         name = ft.TextField(label="Full name", value=self.data.profile["name"], prefix_icon=ft.Icons.PERSON_OUTLINE)

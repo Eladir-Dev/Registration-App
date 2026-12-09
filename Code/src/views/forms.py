@@ -3,7 +3,7 @@
 import re
 import flet as ft
 
-from views.components import BLUE, MUTED, NAVY, card, heading, local_data_notice, pill
+from views.components import BLUE, MUTED, NAVY, card, heading, pill
 
 
 def _create_draft_dialog(page, event, on_create):
@@ -80,8 +80,6 @@ def manage_forms_screen(
         ]),
         ft.Text(email_error or "", size=12, color=ft.Colors.RED_700, visible=email_status == "error"),
     ])))
-    controls.append(local_data_notice("Form setup"))
-
     if local_drafts:
         controls.append(ft.Text("Local drafts · not sent to the backend", size=17,
                                 weight=ft.FontWeight.BOLD, color=NAVY))

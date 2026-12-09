@@ -28,7 +28,7 @@ TriTerminal es una aplicación para el registro y las operaciones de eventos. In
 - **Lenguaje:** Python 3.12 o posterior.
 - **Interfaz:** Flet.
 - **Dependencias:** Flet, httpx2, requests, openpyxl y rich.
-- **Datos:** cuentas locales en las preferencias de Flet; los cambios operacionales se conservan en memoria durante la sesión.
+- **Datos:** participantes, habitaciones y actividades se consultan y modifican mediante la API; anuncios, asistencia y borradores de formularios permanecen en memoria durante la sesión.
 
 ```text
 Registration-App/
@@ -85,7 +85,7 @@ export API_BASE_URL="http://localhost:8000"
 python run_main.py
 ```
 
-La aplicación consulta los eventos mediante `GET /events`. Si la API no está disponible, la interfaz muestra un error y permite reintentar.
+La aplicación consulta eventos mediante `GET /events` y usa `/participants`, `/area`, `/rooms` y `/activities` para los registros de participantes, habitaciones y actividades. Si una solicitud falla, la pantalla muestra el error y permite reintentar.
 
 ## Generar la aplicación Android
 
@@ -108,9 +108,10 @@ Las cuentas nuevas reciben el rol de participante. La autenticación local y las
 
 ## Datos y limitaciones
 
-- Las cuentas locales se conservan en las preferencias de Flet. Los cambios operacionales de participantes, habitaciones, actividades, anuncios y asistencia se mantienen en memoria y se pierden al cerrar la aplicación.
+- Las cuentas locales se conservan en las preferencias de Flet. Los cambios de anuncios y asistencia, además de los borradores de formularios, se mantienen en memoria y se pierden al cerrar la aplicación.
+- El esquema actual de la API de habitaciones no incluye capacidad; el de actividades solo incluye área y descripción, no fecha ni hora.
 - Los eventos se consultan desde la API, pero su administración desde la interfaz es de solo lectura.
-- La consulta de formularios en vivo está deshabilitada hasta que el servidor verifique la autorización administrativa.
+- La consulta de resúmenes de formularios está habilitada temporalmente para datos de prueba; crear un formulario todavía solo guarda un borrador local.
 - Para producción se requiere autenticación y autorización verificadas por el servidor, además de almacenamiento persistente.
 
 ## Equipo

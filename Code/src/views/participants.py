@@ -2,7 +2,7 @@
 
 import re
 import flet as ft
-from views.components import BLUE, MUTED, NAVY, TEXT, card, heading, local_data_notice
+from views.components import BLUE, MUTED, NAVY, TEXT, card, heading
 
 
 def _participants_table(participants, on_edit, on_delete):
@@ -45,7 +45,8 @@ def _participants_table(participants, on_edit, on_delete):
     )
 
 
-def participants_screen(participants, event_names, on_add, on_edit, on_delete, screen_width=None):
+def participants_screen(participants, event_names, on_add, on_edit, on_delete, screen_width=None,
+                        status="loading", error=None, on_retry=None):
     search_field = ft.TextField(
         hint_text="Search Participants...",
         prefix_icon=ft.Icons.SEARCH,
@@ -63,7 +64,8 @@ def participants_screen(participants, event_names, on_add, on_edit, on_delete, s
     search_field.on_change = lambda e: update_table()
     table_host.content = _participants_table(participants, on_edit, on_delete)
 
-    add_button = ft.Button(content="Add Participant", icon=ft.Icons.PERSON_ADD_ALT_1, on_click=lambda: on_add(event_names))
+    add_button = ft.Button(content="Add Participant", icon=ft.Icons.PERSON_ADD_ALT_1,
+                           disabled=status != "ready", on_click=lambda: on_add(event_names))
     header = (
         ft.Column(tight=True, spacing=8, controls=[
             heading("Manage Participants", "Add, search, and update event registrants"),
@@ -72,21 +74,27 @@ def participants_screen(participants, event_names, on_add, on_edit, on_delete, s
         if screen_width and screen_width < 640
         else heading("Manage Participants", "Add, search, and update event registrants", add_button)
     )
+    controls = [header]
+    if status in {"idle", "loading"}:
+        controls.append(card(ft.Text("Loading participants from the backend...", color=MUTED)))
+    elif status == "error":
+        error_controls = [ft.Text(error or "Unable to load participants from the backend.", color=MUTED)]
+        if on_retry:
+            error_controls.append(ft.Button(content="Try again", icon=ft.Icons.REFRESH, on_click=on_retry))
+        controls.append(card(ft.Column(tight=True, spacing=10, controls=error_controls)))
+    else:
+        controls.append(card(
+            ft.Column(tight=True, spacing=14, controls=[
+                ft.Row(spacing=10, controls=[search_field, ft.IconButton(icon=ft.Icons.SEARCH, tooltip="Search participants", on_click=update_table)]),
+                ft.Row(scroll=ft.ScrollMode.AUTO, controls=[table_host]),
+                ft.Text(f"{len(participants)} participants · loaded from the backend", size=12, color=MUTED),
+            ])
+        ))
     return ft.Column(
         expand=True,
         scroll=ft.ScrollMode.AUTO,
         spacing=18,
-        controls=[
-            header,
-            local_data_notice("Participant records and room assignments"),
-            card(
-                ft.Column(tight=True, spacing=14, controls=[
-                    ft.Row(spacing=10, controls=[search_field, ft.IconButton(icon=ft.Icons.SEARCH, tooltip="Search participants", on_click=update_table)]),
-                    ft.Row(scroll=ft.ScrollMode.AUTO, controls=[table_host]),
-                    ft.Text(f"{len(participants)} participants · changes are kept for this session", size=12, color=MUTED),
-                ])
-            ),
-        ],
+        controls=controls,
     )
 
 
@@ -99,8 +107,14 @@ def participant_dialog(page, event_names, on_save, participant=None, participant
         value=participant["event"] if editing else (event_names[0] if event_names else None),
         options=[ft.DropdownOption(text=name) for name in event_names],
     )
-    room_options = ["Unassigned", *[room["room"] for room in (rooms or [])]]
-    current_room = participant.get("room", "Unassigned") if editing else "Unassigned"
+    room_options = [
+        "Unassigned",
+        *[room.get("option", room["room"]) for room in (rooms or [])],
+    ]
+    current_room = (
+        participant.get("room_option", participant.get("room", "Unassigned"))
+        if editing else "Unassigned"
+    )
     if current_room not in room_options:
         room_options.append(current_room)
     room_field = ft.Dropdown(
@@ -111,7 +125,7 @@ def participant_dialog(page, event_names, on_save, participant=None, participant
     )
     error = ft.Text("", size=13, color=ft.Colors.RED_700)
 
-    def save():
+    async def save(e=None):
         name = (name_field.value or "").strip()
         email = (email_field.value or "").strip()
         if len(name) < 2:
@@ -128,7 +142,7 @@ def participant_dialog(page, event_names, on_save, participant=None, participant
         ):
             error.value = "A participant with this email already exists."
         else:
-            saved = on_save({
+            saved = await on_save({
                 "id": participant["id"] if editing else None,
                 "name": name,
                 "email": email,
@@ -155,9 +169,10 @@ def participant_dialog(page, event_names, on_save, participant=None, participant
 
 
 def confirm_delete(page, participant, on_confirm):
-    def remove():
-        on_confirm(participant)
-        page.pop_dialog()
+    async def remove(e=None):
+        deleted = await on_confirm(participant)
+        if deleted is not False:
+            page.pop_dialog()
 
     page.show_dialog(
         ft.AlertDialog(
