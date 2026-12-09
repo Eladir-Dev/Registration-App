@@ -127,7 +127,7 @@ class TriTerminalApp(NavigationShell):
             return
         try:
             form_client = Forms(user_fk=None, drive_url="", data={}, event_fk=event.get("id"))
-            self.forms_service_email = await form_client.get_app_email()
+            self.forms_service_email = form_client.get_app_email()
             if not self.forms_service_email:
                 raise ValueError("The forms app-email endpoint did not return an email.")
         except Exception:
