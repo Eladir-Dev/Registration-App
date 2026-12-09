@@ -174,14 +174,16 @@ class Forms():
         self.id_pk = None
         logger.info("Delete successful.")
 
-    def get_app_email(self):
+    def get_app_email(self) -> str | None:
         """
-        This method retrieves the email of the app from the backend.
-        :return: email of the app (the email that acceses the google dirive data).
-        """
-        data = self._request("GET", f"{self.url}/app-email")
-        return data.get("email") if data else None
+        Retrieves the application email from the backend.
 
+        :return: The email that accesses Google Drive data, or None if unavailable.
+        """
+        data = self._request("GET", f"{self.url.rstrip('/')}/app-email")
+        if isinstance(data, dict):
+            return data.get("app_email")
+        return None
     def to_json(self):
         """
         This function will be used to create a JSON object from the form data.
