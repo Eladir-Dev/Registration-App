@@ -57,6 +57,7 @@ Registration-App/
 
 - Python 3.12 o posterior y pip.
 - Una API disponible para consultar eventos.
+- Una clave Fernet valida para cifrar las credenciales de usuarios.
 - Para generar la aplicación Android: Flet CLI, Java JDK y Android SDK configurados.
 - Windows, macOS o Linux para desarrollo.
 
@@ -69,12 +70,13 @@ python -m pip install -r requirements.txt
 python -m pip install flet-cli
 ```
 
-Configura `API_BASE_URL` con la dirección base de la API antes de iniciar la aplicación. Por ejemplo:
+Configura `API_BASE_URL` con la dirección base de la API antes de iniciar la aplicación. También configura `USER_ENCRYPTION_KEY` con una clave Fernet válida. Por ejemplo:
 
 **Windows PowerShell**
 
 ```powershell
 $env:API_BASE_URL = "http://localhost:8000"
+$env:USER_ENCRYPTION_KEY = "pegue-aqui-una-clave-fernet-valida"
 python run_main.py
 ```
 
@@ -82,7 +84,14 @@ python run_main.py
 
 ```bash
 export API_BASE_URL="http://localhost:8000"
+export USER_ENCRYPTION_KEY="pegue-aqui-una-clave-fernet-valida"
 python run_main.py
+```
+
+Puedes crear una clave valida con:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
 La aplicación consulta eventos mediante `GET /events` y usa `/participants`, `/area`, `/rooms` y `/activities` para los registros de participantes, áreas, habitaciones y actividades. Si una solicitud falla, la pantalla muestra el error y permite reintentar.

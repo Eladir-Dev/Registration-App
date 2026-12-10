@@ -212,8 +212,32 @@ python3 -m pip install -r requirements.txt
 python3 -m pip install flet-cli
 \end{lstlisting}
 
+\subsection{Configure the API and credential encryption}
+Before running the application, set \texttt{API\_BASE\_URL} to the base address of the REST API and \texttt{USER\_ENCRYPTION\_KEY} to a valid Fernet key.
+
+On \textbf{Windows (PowerShell)}:
+\begin{lstlisting}[style=commands]
+$env:API_BASE_URL = "http://localhost:8000"
+$env:USER_ENCRYPTION_KEY = "paste-a-valid-fernet-key"
+python run_main.py
+\end{lstlisting}
+
+On \textbf{macOS and Linux (Terminal)}:
+\begin{lstlisting}[style=commands]
+export API_BASE_URL="http://localhost:8000"
+export USER_ENCRYPTION_KEY="paste-a-valid-fernet-key"
+python3 run_main.py
+\end{lstlisting}
+
+Generate a key with:
+\begin{lstlisting}[style=commands]
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+\end{lstlisting}
+
+These environment values are for development and must be kept outside source code. The web API must allow the configured origin and must provide the required resources.
+
 \section{Step 6: Build the Android APK}
-With \texttt{(python-env)} still active in the same terminal window, run this command (it is identical on Windows, macOS, and Linux):
+With \texttt{(python-env)} still active in the same terminal window, run this command (it is identical on Windows, macOS, and Linux). The API and encryption settings described above must be supplied to the deployed application as appropriate for your Android build environment:
 \begin{lstlisting}[style=commands]
 flet build apk Code/src --module-name main -o artifacts/android-apk
 \end{lstlisting}
