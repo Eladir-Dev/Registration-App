@@ -7,6 +7,7 @@ from views.components import BLUE, MUTED, NAVY, TEXT, card, heading, pill
 
 SECTIONS = [
     ("participants", "Participants", ft.Icons.GROUPS, "Roster and room assignments"),
+    ("manage_areas", "Areas", ft.Icons.MAP_OUTLINED, "Locations for rooms and activities"),
     ("manage_rooms", "Rooms", ft.Icons.HOTEL, "Room inventory and availability"),
     ("manage_activities", "Activities", ft.Icons.EVENT_NOTE, "Sessions attached to this event"),
     ("manage_attendance", "Attendance", ft.Icons.FACT_CHECK, "Check-in and check-out records"),

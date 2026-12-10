@@ -20,6 +20,7 @@ ADMIN_ROOT_NAV = [
 ADMIN_EVENT_NAV = [
     ("event_dashboard", "Event Overview", ft.Icons.DASHBOARD),
     ("participants", "Participants", ft.Icons.GROUPS),
+    ("manage_areas", "Areas", ft.Icons.MAP_OUTLINED),
     ("manage_rooms", "Rooms", ft.Icons.HOTEL),
     ("manage_activities", "Activities", ft.Icons.EVENT_NOTE),
     ("manage_attendance", "Attendance", ft.Icons.FACT_CHECK),

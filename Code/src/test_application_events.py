@@ -130,6 +130,107 @@ class BackendEventCrudTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.data.activities[0]["id"], 41)
 
 
+class BackendAreaCrudTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.app = TriTerminalApp.__new__(TriTerminalApp)
+        self.app.data = SimpleNamespace(
+            selected_event={"id": 5, "name": "Test Event"},
+            areas=[],
+            rooms=[],
+            participants=[],
+            activities=[],
+        )
+        self.app.backend_areas = [{
+            "id": 9,
+            "event_id": 5,
+            "location": "Main Hall",
+            "description": "Original description",
+            "option": "Main Hall (Area #9)",
+        }]
+        self.app.backend_rooms = []
+        self.app.rooms_status = "ready"
+        self.app.rooms_error = None
+        self.app.backend_resource_status = {
+            "areas": "ready",
+            "participants": "ready",
+            "activities": "ready",
+        }
+        self.app.backend_resource_errors = {
+            "areas": None,
+            "participants": None,
+            "activities": None,
+        }
+        self.app.backend_resource_event_ids = {
+            "areas": 5,
+            "participants": 5,
+            "activities": 5,
+            "rooms": 5,
+        }
+        self.app.render = Mock()
+        self.app.notify = Mock()
+
+    async def test_area_create_posts_event_and_area_fields(self):
+        with (
+            patch("application.API_BASE_URL", "https://api.example"),
+            patch(
+                "application.request_json",
+                new=AsyncMock(return_value={"id_pk": 10}),
+            ) as request,
+        ):
+            result = await self.app.save_record("areas", {
+                "location": "Auditorium",
+                "description": "Main presentations",
+            })
+
+        self.assertTrue(result)
+        self.assertEqual(request.await_args.args, ("POST", "https://api.example/area"))
+        self.assertEqual(request.await_args.kwargs["json"], {
+            "event_fk": 5,
+            "location": "Auditorium",
+            "description": "Main presentations",
+        })
+        self.assertEqual(self.app.backend_areas[-1]["id"], 10)
+        self.assertEqual(self.app.backend_resource_status["areas"], "ready")
+        self.assertEqual(self.app.backend_resource_status["participants"], "idle")
+        self.assertEqual(self.app.rooms_status, "idle")
+
+    async def test_area_update_uses_put_and_preserves_area_id(self):
+        with (
+            patch("application.API_BASE_URL", "https://api.example"),
+            patch(
+                "application.request_json",
+                new=AsyncMock(return_value={"id_pk": 9}),
+            ) as request,
+        ):
+            result = await self.app.save_record("areas", {
+                "id": 9,
+                "location": "Updated Hall",
+                "description": "",
+            })
+
+        self.assertTrue(result)
+        self.assertEqual(request.await_args.args, ("PUT", "https://api.example/area/9"))
+        self.assertEqual(request.await_args.kwargs["json"], {
+            "event_fk": 5,
+            "location": "Updated Hall",
+            "description": "",
+        })
+        self.assertEqual(len(self.app.backend_areas), 1)
+        self.assertEqual(self.app.backend_areas[0]["location"], "Updated Hall")
+
+    async def test_area_delete_calls_backend_and_removes_cached_record(self):
+        with (
+            patch("application.API_BASE_URL", "https://api.example"),
+            patch("application.request_json", new=AsyncMock()) as request,
+        ):
+            result = await self.app.delete_record("areas", self.app.backend_areas[0])
+
+        self.assertTrue(result)
+        self.assertEqual(request.await_args.args, ("DELETE", "https://api.example/area/9"))
+        self.assertEqual(self.app.backend_areas, [])
+        self.assertEqual(self.app.data.areas, [])
+
+
 class BackendFormCreationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = TriTerminalApp.__new__(TriTerminalApp)

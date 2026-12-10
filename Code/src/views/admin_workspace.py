@@ -356,6 +356,44 @@ def manage_rooms_screen(rooms, areas, page, on_save, on_delete, status="loading"
     return screen
 
 
+def manage_areas_screen(areas, page, on_save, on_delete, status="loading", error=None, on_retry=None):
+    fields = [
+        ("location", "Area name or location", None),
+        ("description", "Description (optional)", None, False),
+    ]
+    screen = _manager_screen(
+        "Manage Areas",
+        "Areas linked to this event",
+        areas,
+        lambda area: (
+            area["location"],
+            area.get("description") or "No additional description",
+        ),
+        fields,
+        page,
+        on_save,
+        on_delete,
+        "Add Area",
+        add_disabled=status != "ready",
+        actions_disabled=status != "ready",
+    )
+    if status in {"idle", "loading"}:
+        screen.controls = [
+            screen.controls[0],
+            card(ft.Text("Loading areas from the backend...", color=MUTED)),
+        ]
+    elif status == "error":
+        controls = [ft.Text(error or "Unable to load areas from the backend.", color=MUTED)]
+        if on_retry:
+            controls.append(ft.Button(
+                content="Try again",
+                icon=ft.Icons.REFRESH,
+                on_click=on_retry,
+            ))
+        screen.controls = [screen.controls[0], card(ft.Column(tight=True, spacing=10, controls=controls))]
+    return screen
+
+
 def manage_activities_screen(activities, areas, page, on_save, on_delete, selected_event=None,
                              status="loading", error=None, on_retry=None):
     area_choices = [area["option"] for area in areas]

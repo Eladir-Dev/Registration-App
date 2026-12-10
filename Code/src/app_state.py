@@ -10,11 +10,11 @@ PARTICIPANT_SCREENS = {
     "announcements", "announcement_detail", "maps", "profile", "settings",
 }
 ADMIN_SCREENS = {
-    "admin_dashboard", "event_dashboard", "participants", "manage_events", "manage_forms", "manage_rooms",
-    "manage_activities", "manage_announcements", "manage_attendance", "reports", "admin_settings",
+    "admin_dashboard", "event_dashboard", "participants", "manage_events", "manage_forms", "manage_areas",
+    "manage_rooms", "manage_activities", "manage_announcements", "manage_attendance", "reports", "admin_settings",
 }
 EVENT_SCOPED_ADMIN_SCREENS = {
-    "event_dashboard", "participants", "manage_forms", "manage_rooms",
+    "event_dashboard", "participants", "manage_forms", "manage_areas", "manage_rooms",
     "manage_activities", "manage_attendance", "reports",
 }
 
@@ -29,6 +29,7 @@ class AppState:
         self.events = deepcopy(EVENTS)
         self.announcements = deepcopy(ANNOUNCEMENTS)
         self.rooms = deepcopy(INITIAL_ROOMS)
+        self.areas = []
         self.activities = deepcopy(INITIAL_ACTIVITIES)
         self.participants = initial_participants()
         self.attendance = {p["email"].lower(): False for p in self.participants}

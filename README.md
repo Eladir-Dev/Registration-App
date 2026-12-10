@@ -19,7 +19,7 @@ TriTerminal es una aplicación para el registro y las operaciones de eventos. In
 ### Administración
 
 - Consultar el panel de operaciones y los informes de la sesión.
-- Administrar participantes, habitaciones, actividades y anuncios.
+- Administrar participantes, áreas, habitaciones, actividades y anuncios.
 - Registrar la asistencia de participantes.
 - Consultar los eventos disponibles desde la API.
 
@@ -28,7 +28,7 @@ TriTerminal es una aplicación para el registro y las operaciones de eventos. In
 - **Lenguaje:** Python 3.12 o posterior.
 - **Interfaz:** Flet.
 - **Dependencias:** Flet, httpx2, requests, openpyxl y rich.
-- **Datos:** participantes, habitaciones, actividades y formularios se consultan/guardan mediante la API; anuncios y asistencia permanecen en memoria durante la sesión.
+- **Datos:** participantes, áreas, habitaciones, actividades y formularios se consultan/guardan mediante la API; anuncios y asistencia permanecen en memoria durante la sesión.
 
 ```text
 Registration-App/
@@ -85,7 +85,7 @@ export API_BASE_URL="http://localhost:8000"
 python run_main.py
 ```
 
-La aplicación consulta eventos mediante `GET /events` y usa `/participants`, `/area`, `/rooms` y `/activities` para los registros de participantes, habitaciones y actividades. Si una solicitud falla, la pantalla muestra el error y permite reintentar.
+La aplicación consulta eventos mediante `GET /events` y usa `/participants`, `/area`, `/rooms` y `/activities` para los registros de participantes, áreas, habitaciones y actividades. Si una solicitud falla, la pantalla muestra el error y permite reintentar.
 
 ## Generar la aplicación Android
 

@@ -23,7 +23,8 @@ from views.participants import confirm_delete, participant_dialog, participants_
 from views.sections import attendance_screen, maps_screen, profile_screen, room_screen, settings_screen
 from views.admin_workspace import (
     admin_dashboard, manage_announcements_screen, manage_attendance_screen,
-    manage_activities_screen, manage_events_screen, manage_rooms_screen, reports_screen,
+    manage_activities_screen, manage_areas_screen, manage_events_screen, manage_rooms_screen,
+    reports_screen,
 )
 from views.forms import manage_forms_screen
 from views.event_dashboard import event_dashboard
@@ -54,10 +55,12 @@ class TriTerminalApp(NavigationShell):
         self.rooms_error = None
         self.backend_areas = []
         self.backend_resource_status = {
+            "areas": "idle",
             "participants": "idle",
             "activities": "idle",
         }
         self.backend_resource_errors = {
+            "areas": None,
             "participants": None,
             "activities": None,
         }
@@ -113,7 +116,7 @@ class TriTerminalApp(NavigationShell):
             return
         if not self.data.can_access(screen):
             if self.data.role == "admin" and screen in {
-                "event_dashboard", "participants", "manage_forms", "manage_rooms",
+                "event_dashboard", "participants", "manage_forms", "manage_areas", "manage_rooms",
                 "manage_activities", "manage_attendance", "reports",
             } and self.data.selected_event is None:
                 message = "Select an event before opening event-specific information."
@@ -130,6 +133,8 @@ class TriTerminalApp(NavigationShell):
         self.data.announcement_detail = None
         if screen == "manage_rooms" and self._backend_data_needs_refresh("rooms"):
             asyncio.create_task(self._fetch_backend_event_data("rooms"))
+        if screen == "manage_areas" and self._backend_data_needs_refresh("areas"):
+            asyncio.create_task(self._fetch_backend_event_data("areas"))
         if screen == "participants":
             if self._backend_data_needs_refresh("participants"):
                 asyncio.create_task(self._fetch_backend_event_data("participants"))
@@ -335,6 +340,15 @@ class TriTerminalApp(NavigationShell):
             if str(area.get("event_id")) == str(event_id)
         ]
 
+    def _invalidate_area_dependents(self):
+        self.rooms_status = "idle"
+        self.rooms_error = None
+        self.backend_resource_event_ids.pop("rooms", None)
+        for resource in ("participants", "activities"):
+            self.backend_resource_status[resource] = "idle"
+            self.backend_resource_errors[resource] = None
+            self.backend_resource_event_ids.pop(resource, None)
+
     def _event_name(self, event_id):
         events = [*self.schedule_events]
         if self.data.selected_event:
@@ -439,6 +453,10 @@ class TriTerminalApp(NavigationShell):
             self.backend_areas = [
                 self._normalize_backend_area(record) for record in area_records
             ]
+            self.data.areas = self.backend_areas
+            self.backend_resource_status["areas"] = "ready"
+            self.backend_resource_errors["areas"] = None
+            self.backend_resource_event_ids["areas"] = event_id
             if room_records is not None:
                 self.backend_rooms = [
                     self._normalize_backend_room(record) for record in room_records
@@ -483,11 +501,14 @@ class TriTerminalApp(NavigationShell):
             else:
                 self.backend_resource_status[resource] = "ready"
                 self.backend_resource_errors[resource] = None
-        if self.data.screen in {"participants", "manage_rooms", "manage_activities"}:
+        if self.data.screen in {"participants", "manage_areas", "manage_rooms", "manage_activities"}:
             self.render()
 
     async def retry_backend_rooms(self):
         await self._fetch_backend_event_data("rooms")
+
+    async def retry_backend_areas(self):
+        await self._fetch_backend_event_data("areas")
 
     async def retry_backend_participants(self):
         await self._fetch_backend_event_data("participants")
@@ -814,6 +835,16 @@ class TriTerminalApp(NavigationShell):
                 error=self.rooms_error,
                 on_retry=self.retry_backend_rooms,
             )
+        if screen == "manage_areas":
+            return manage_areas_screen(
+                self._event_areas(),
+                self.page,
+                lambda record: self.save_record("areas", record),
+                lambda record: self.delete_record("areas", record),
+                status=self.backend_resource_status["areas"],
+                error=self.backend_resource_errors["areas"],
+                on_retry=self.retry_backend_areas,
+            )
         if screen == "manage_activities":
             scoped_activities = self._event_records("activities")
             selected_name = self.data.selected_event.get("name") if self.data.selected_event else None
@@ -979,18 +1010,40 @@ class TriTerminalApp(NavigationShell):
 
     async def save_record(self, collection, record):
         record = dict(record)
-        if collection in {"rooms", "activities"}:
+        if collection in {"areas", "rooms", "activities"}:
             if self.data.selected_event is None:
                 self.notify("Select an event before editing event-specific data.", "Event required")
                 return False
-            area = next(
-                (item for item in self._event_areas()
-                 if item["option"] == record.get("area")),
-                None,
-            )
-            if area is None:
-                self.notify("Select an area assigned to this event.", "Area unavailable")
-                return False
+            if collection == "areas":
+                record_id = record.get("id")
+                if (
+                    record_id is not None
+                    and not any(
+                        str(area.get("id")) == str(record_id)
+                        for area in self._event_areas()
+                    )
+                ):
+                    self.notify("This area does not belong to the selected event.", "Area unavailable")
+                    return False
+                resource = "areas"
+                endpoint = "area"
+                payload = {
+                    "event_fk": self.data.selected_event.get("id"),
+                    "location": str(record.get("location") or "").strip(),
+                    "description": (record.get("description") or "").strip(),
+                }
+                if not payload["location"]:
+                    self.notify("Enter a name or location for the area.", "Invalid area")
+                    return False
+            else:
+                area = next(
+                    (item for item in self._event_areas()
+                     if item["option"] == record.get("area")),
+                    None,
+                )
+                if area is None:
+                    self.notify("Select an area assigned to this event.", "Area unavailable")
+                    return False
             if collection == "rooms":
                 resource = "rooms"
                 endpoint = "rooms"
@@ -999,7 +1052,7 @@ class TriTerminalApp(NavigationShell):
                     "type": str(record.get("room") or "").strip(),
                     "description": (record.get("description") or "").strip() or None,
                 }
-            else:
+            elif collection == "activities":
                 resource = "activities"
                 endpoint = "activities"
                 payload = {
@@ -1036,6 +1089,18 @@ class TriTerminalApp(NavigationShell):
                 ]
                 self.backend_rooms.append(normalized)
                 self.data.rooms = self.backend_rooms
+            elif resource == "areas":
+                normalized = self._normalize_backend_area({**payload, **saved})
+                self.backend_areas = [
+                    item for item in self.backend_areas
+                    if str(item.get("id")) != str(normalized.get("id"))
+                ]
+                self.backend_areas.append(normalized)
+                self.data.areas = self.backend_areas
+                self.backend_resource_status["areas"] = "ready"
+                self.backend_resource_errors["areas"] = None
+                self.backend_resource_event_ids["areas"] = self.data.selected_event.get("id")
+                self._invalidate_area_dependents()
             else:
                 normalized = self._normalize_backend_activity({**payload, **saved})
                 self.data.activities = [
@@ -1049,11 +1114,17 @@ class TriTerminalApp(NavigationShell):
         return True
 
     async def delete_record(self, collection, record):
-        if collection in {"rooms", "activities"}:
-            endpoint = "rooms" if collection == "rooms" else "activities"
+        if collection in {"areas", "rooms", "activities"}:
+            endpoint = {"areas": "area", "rooms": "rooms", "activities": "activities"}[collection]
             record_id = record.get("id")
             if record_id is None:
                 self.notify("This record has no backend ID and cannot be deleted.", "Invalid record")
+                return False
+            if collection == "areas" and not any(
+                str(area.get("id")) == str(record_id)
+                for area in self._event_areas()
+            ):
+                self.notify("This area does not belong to the selected event.", "Area unavailable")
                 return False
             try:
                 await request_json(
@@ -1073,6 +1144,18 @@ class TriTerminalApp(NavigationShell):
                     if str(item.get("id")) != str(record_id)
                 ]
                 self.data.rooms = self.backend_rooms
+            elif collection == "areas":
+                self.backend_areas = [
+                    item for item in self.backend_areas
+                    if str(item.get("id")) != str(record_id)
+                ]
+                self.data.areas = self.backend_areas
+                self.backend_resource_status["areas"] = "ready"
+                self.backend_resource_errors["areas"] = None
+                self.backend_resource_event_ids["areas"] = (
+                    (self.data.selected_event or {}).get("id")
+                )
+                self._invalidate_area_dependents()
             else:
                 self.data.activities = [
                     item for item in self.data.activities
