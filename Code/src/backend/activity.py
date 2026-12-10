@@ -31,17 +31,19 @@ class Activity:
     _session = requests.Session()
     _console = Console(color_system="truecolor")
 
-    def __init__(self, area_fk=None, description=None, id_pk=None):
+    def __init__(self, area_fk=None, description=None, id_pk=None, name=None):
         """
         Initializes the Activity object and syncs it with the backend.
         
         :param area_fk: ID of the associated area (optional).
         :param description: Description of the activity (optional).
         :param id_pk: Primary key. If None, a new record will be created on save.
+        :param name: Required name of the activity.
         """
         self.id_pk = id_pk
         self.area_fk = area_fk
         self.description = description
+        self.name = name
         
         # Pulls the base URL from the environment
         base_url = os.getenv("API_BASE_URL", "http://localhost:8000")
@@ -97,6 +99,7 @@ class Activity:
         output = dedent(f"""\
             id_pk: {self.id_pk}
             area_fk: {self.area_fk}
+            name: {self.name}
             description: {self.description}""")
 
         with self._console.capture() as capture:
@@ -117,6 +120,7 @@ class Activity:
 
         updated_record = self._request("GET", f"{self.url}/{self.id_pk}")
         self.area_fk = updated_record.get("area_fk")
+        self.name = updated_record.get("name")
         self.description = updated_record.get("description")
 
         logger.info("Refresh successful: %s", updated_record)
@@ -131,6 +135,10 @@ class Activity:
         Returns:
             dict: The updated activity data.
         """
+        self.name = str(self.name or "").strip()
+        if not self.name:
+            raise ValueError("Activity name is required.")
+
         payload = self.to_json()
         if self.id_pk is None:
             updated_record = self._request("POST", self.url, json=payload)
@@ -166,6 +174,7 @@ class Activity:
         return {
             "id_pk": self.id_pk,
             "area_fk": self.area_fk,
+            "name": self.name,
             "description": self.description
         }
 

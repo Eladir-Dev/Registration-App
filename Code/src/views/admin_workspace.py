@@ -398,6 +398,7 @@ def manage_activities_screen(activities, areas, page, on_save, on_delete, select
                              status="loading", error=None, on_retry=None):
     area_choices = [area["option"] for area in areas]
     fields = [
+        ("name", "Activity name", None),
         ("description", "Activity description", None, False),
         ("area", "Event area", area_choices),
     ]
@@ -405,7 +406,10 @@ def manage_activities_screen(activities, areas, page, on_save, on_delete, select
         "Manage Activities",
         f"Activities for {selected_event}" if selected_event else "Activities attached to event areas",
         activities,
-        lambda item: (item["activity"], item["area"]),
+        lambda item: (
+            item["name"],
+            f'{item["area"]} · {item.get("description") or "No description"}',
+        ),
         fields, page, on_save, on_delete, "Add Activity", add_disabled=status != "ready" or not areas,
         actions_disabled=status != "ready" or not areas,
     )

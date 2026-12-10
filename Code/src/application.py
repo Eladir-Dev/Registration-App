@@ -406,12 +406,14 @@ class TriTerminalApp(NavigationShell):
         area = self._area_for_id(record.get("area_fk"))
         description = record.get("description") or ""
         activity_id = record.get("id_pk")
+        name = str(record.get("name") or f"Activity #{activity_id}")
         return {
             "id": activity_id,
             "event_id": area.get("event_id") if area else None,
             "area_fk": record.get("area_fk"),
             "area": area["option"] if area else "",
-            "activity": description or f"Activity #{activity_id}",
+            "name": name,
+            "activity": name,
             "description": description,
         }
 
@@ -1253,9 +1255,14 @@ class TriTerminalApp(NavigationShell):
                     "description": (record.get("description") or "").strip() or None,
                 }
             elif collection == "activities":
+                name = str(record.get("name") or "").strip()
+                if not name:
+                    self.notify("Enter a name for the activity.", "Invalid activity")
+                    return False
                 resource = "activities"
                 endpoint = "activities"
                 payload = {
+                    "name": name,
                     "area_fk": area["id"],
                     "description": (record.get("description") or "").strip() or None,
                 }

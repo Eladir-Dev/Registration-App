@@ -4,7 +4,26 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from application import TriTerminalApp
+from backend.activity import Activity
 from views.forms import manage_forms_screen
+
+
+class ActivityModelTests(unittest.TestCase):
+    def test_activity_serializes_required_name(self):
+        activity = Activity(area_fk=3, name="Opening keynote")
+
+        self.assertEqual(activity.to_json(), {
+            "id_pk": None,
+            "area_fk": 3,
+            "name": "Opening keynote",
+            "description": None,
+        })
+
+    def test_activity_save_rejects_missing_name(self):
+        activity = Activity(area_fk=3)
+
+        with self.assertRaisesRegex(ValueError, "Activity name is required"):
+            activity.save()
 
 
 class EventCreationTests(unittest.IsolatedAsyncioTestCase):
@@ -111,12 +130,13 @@ class BackendEventCrudTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(self.app.data.rooms[0]["id"], 31)
 
-    async def test_activity_create_uses_area_and_description_schema(self):
+    async def test_activity_create_includes_required_name_and_area(self):
         with patch(
             "application.request_json",
             new=AsyncMock(return_value={"id_pk": 41}),
         ) as request:
             result = await self.app.save_record("activities", {
+                "name": "Opening keynote",
                 "area": "Main Hall (Area #9)",
                 "description": "Opening activity",
             })
@@ -124,10 +144,23 @@ class BackendEventCrudTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result)
         self.assertEqual(request.await_args.args[0], "POST")
         self.assertEqual(request.await_args.kwargs["json"], {
+            "name": "Opening keynote",
             "area_fk": 9,
             "description": "Opening activity",
         })
         self.assertEqual(self.app.data.activities[0]["id"], 41)
+
+    async def test_activity_create_rejects_missing_name(self):
+        with patch("application.request_json", new=AsyncMock()) as request:
+            result = await self.app.save_record("activities", {
+                "name": "  ",
+                "area": "Main Hall (Area #9)",
+                "description": "",
+            })
+
+        self.assertFalse(result)
+        request.assert_not_awaited()
+        self.app.notify.assert_called_once_with("Enter a name for the activity.", "Invalid activity")
 
 
 class BackendAreaCrudTests(unittest.IsolatedAsyncioTestCase):
