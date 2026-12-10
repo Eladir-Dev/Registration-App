@@ -65,6 +65,9 @@ class TriTerminalApp(NavigationShell):
             "activities": None,
         }
         self.backend_resource_event_ids = {}
+        self.current_participant = None
+        self.current_participant_status = "idle"
+        self.current_participant_error = None
         page.title = "TriTerminal"
         page.padding = 0
         page.bgcolor = PAGE_BG
@@ -107,6 +110,8 @@ class TriTerminalApp(NavigationShell):
             return "This account is missing its backend user ID."
         log.info("Sign-in succeeded for role %s", result.user["role"])
         await self._fetch_schedule_events()
+        if self.data.role == "participant":
+            await self._fetch_current_participant()
         self.render()
         return None
 
@@ -135,8 +140,11 @@ class TriTerminalApp(NavigationShell):
             asyncio.create_task(self._fetch_backend_event_data("rooms"))
         if screen == "manage_areas" and self._backend_data_needs_refresh("areas"):
             asyncio.create_task(self._fetch_backend_event_data("areas"))
-        if screen == "participants":
+        if screen in {"participants", "manage_attendance"}:
             if self._backend_data_needs_refresh("participants"):
+                self.backend_resource_status["participants"] = "loading"
+                self.backend_resource_errors["participants"] = None
+                self.data.participants = []
                 asyncio.create_task(self._fetch_backend_event_data("participants"))
         if screen == "manage_activities" and self._backend_data_needs_refresh("activities"):
             asyncio.create_task(self._fetch_backend_event_data("activities"))
@@ -501,7 +509,10 @@ class TriTerminalApp(NavigationShell):
             else:
                 self.backend_resource_status[resource] = "ready"
                 self.backend_resource_errors[resource] = None
-        if self.data.screen in {"participants", "manage_areas", "manage_rooms", "manage_activities"}:
+        if self.data.screen in {
+            "participants", "manage_attendance", "manage_areas", "manage_rooms",
+            "manage_activities",
+        }:
             self.render()
 
     async def retry_backend_rooms(self):
@@ -684,6 +695,9 @@ class TriTerminalApp(NavigationShell):
 
     def logout(self):
         self.data.logout()
+        self.current_participant = None
+        self.current_participant_status = "idle"
+        self.current_participant_error = None
         self.schedule_events = []
         self.schedule_status = "loading"
         self.schedule_error = None
@@ -748,8 +762,15 @@ class TriTerminalApp(NavigationShell):
         if screen == "room":
             return room_screen(self.data.participant_room())
         if screen == "attendance":
-            key = self.data.profile["email"].lower()
-            return attendance_screen(self.data.attendance.get(key, False), self.toggle_attendance)
+            if self.current_participant_status == "idle":
+                asyncio.create_task(self._fetch_current_participant())
+            return attendance_screen(
+                self.current_participant,
+                self.current_participant_status,
+                self.current_participant_error,
+                self.toggle_attendance,
+                self._fetch_current_participant,
+            )
         if screen == "announcements":
             return announcements_screen(self.data.announcements, self.open_announcement)
         if screen == "announcement_detail" and self.data.announcement_detail:
@@ -859,25 +880,20 @@ class TriTerminalApp(NavigationShell):
                 lambda record: self.save_record("announcements", record), lambda record: self.delete_record("announcements", record))
         if screen == "manage_attendance":
             scoped_participants = self._event_records("participants")
-            event_id = self.data.selected_event.get("id")
-            scoped_attendance = {
-                str(person.get("email") or "").lower(): self.data.attendance.get(
-                    self._event_attendance_key(person, event_id), False
-                )
-                for person in scoped_participants
-            }
             return manage_attendance_screen(
-                scoped_participants, scoped_attendance,
+                scoped_participants,
                 self.toggle_participant_attendance, self.data.selected_event,
+                status=self.backend_resource_status["participants"],
+                error=self.backend_resource_errors["participants"],
+                on_retry=self.retry_backend_participants,
             )
         if screen == "reports" and self.data.selected_event:
             scoped_participants = self._event_records("participants")
             scoped_rooms = self._event_records("rooms")
             scoped_announcements = self._event_records("announcements")
-            event_id = self.data.selected_event.get("id")
             scoped_attendance = {
-                str(person.get("email") or "").lower(): self.data.attendance.get(
-                    self._event_attendance_key(person, event_id), False
+                str(person.get("email") or "").lower(): (
+                    bool(person.get("checkin")) and not bool(person.get("checkout"))
                 )
                 for person in scoped_participants
             }
@@ -903,26 +919,210 @@ class TriTerminalApp(NavigationShell):
         self.data.screen = "announcement_detail"
         self.render()
 
-    def toggle_attendance(self):
-        key = self.data.profile["email"].lower()
-        self.data.attendance[key] = not self.data.attendance.get(key, False)
-        self.notify("You are now checked in." if self.data.attendance[key] else "You have checked out successfully.")
+    async def _fetch_current_participant(self):
+        self.current_participant_status = "loading"
+        self.current_participant_error = None
+        if self.data.screen == "attendance":
+            self.render()
+
+        user = self.data.current_user or {}
+        user_id = user.get("id_pk")
+        email = str(user.get("email") or self.data.profile.get("email") or "").strip().lower()
+        try:
+            participants = await self._fetch_backend_list("participants")
+            self.current_participant = next(
+                (
+                    participant for participant in participants
+                    if user_id is not None
+                    and str(participant.get("user_fk")) == str(user_id)
+                ),
+                None,
+            )
+            if self.current_participant is None and email:
+                self.current_participant = next(
+                    (
+                        participant for participant in participants
+                        if str(participant.get("email") or "").strip().lower() == email
+                    ),
+                    None,
+                )
+        except (httpx.HTTPError, ValueError) as error:
+            log.exception("Unable to load the signed-in participant record")
+            detail = response_detail(error) if isinstance(error, httpx.HTTPError) else str(error)
+            self.current_participant = None
+            self.current_participant_error = (
+                f"Unable to load your attendance record: {detail}"
+            )
+            self.current_participant_status = "error"
+        else:
+            self.current_participant_status = "ready"
+
+        if self.data.screen == "attendance":
+            self.render()
+
+    async def toggle_attendance(self):
+        if self.current_participant_status in {"idle", "error"}:
+            await self._fetch_current_participant()
+        participant = self.current_participant
+        if self.current_participant_status != "ready":
+            return False
+        if participant is None:
+            self.notify(
+                "No participant record is linked to this account. Contact the event administrator.",
+                "Participant record unavailable",
+            )
+            return False
+
+        checkin = participant.get("checkin")
+        checkout = participant.get("checkout")
+        if not checkin:
+            field = "checkin"
+            message = "You are now checked in."
+        elif not checkout:
+            field = "checkout"
+            message = "You have checked out successfully."
+        else:
+            self.notify("This participant has already checked out.", "Attendance updated")
+            return False
+
+        participant_id = participant.get("id_pk")
+        if participant_id is None:
+            self.notify(
+                "Your participant record has no backend ID and cannot be updated.",
+                "Attendance unavailable",
+            )
+            return False
+
+        attendance_date = datetime.date.today()
+        previous_value = participant.get(field)
+        participant[field] = attendance_date
+
+        payload = {
+            "event_fk": participant.get("event_fk"),
+            "user_fk": participant.get("user_fk"),
+            "room_fk": participant.get("room_fk"),
+            "name": participant.get("name"),
+            "email": participant.get("email"),
+            "phone": participant.get("phone"),
+            "checkin": (
+                attendance_date.isoformat() if field == "checkin"
+                else self._attendance_date_payload(participant.get("checkin"))
+            ),
+            "checkout": (
+                attendance_date.isoformat() if field == "checkout"
+                else self._attendance_date_payload(participant.get("checkout"))
+            ),
+            "extra_info": participant.get("extra_info"),
+        }
+        self.current_participant_status = "saving"
         self.render()
+        try:
+            saved = await request_json(
+                "PUT",
+                f"{API_BASE_URL.rstrip('/')}/participants/{participant_id}",
+                json=payload,
+            )
+            if not isinstance(saved, dict):
+                raise ValueError("The participants endpoint returned an invalid record.")
+            if saved.get("id_pk") is None:
+                saved["id_pk"] = participant_id
+            self.current_participant = {**participant, **saved, field: attendance_date}
+            self.current_participant_status = "ready"
+            email = str(participant.get("email") or "").lower()
+            if email:
+                self.data.attendance[email] = field == "checkin"
+        except (httpx.HTTPError, ValueError, RuntimeError) as error:
+            participant[field] = previous_value
+            self.current_participant_status = "ready"
+            self.render()
+            log.exception("Unable to save participant attendance")
+            detail = response_detail(error) if isinstance(error, httpx.HTTPError) else str(error)
+            self.notify(f"Attendance could not be saved: {detail}", "Backend error")
+            return False
+
+        self.notify(message)
+        self.render()
+        return True
 
     @staticmethod
     def _event_attendance_key(participant, event_id):
         return f"{event_id}:{str(participant.get('email') or '').lower()}"
 
-    def toggle_participant_attendance(self, participant):
+    @staticmethod
+    def _attendance_date_payload(value):
+        if isinstance(value, (datetime.date, datetime.datetime)):
+            return value.isoformat()
+        return value
+
+    async def toggle_participant_attendance(self, participant):
         event_id = (self.data.selected_event or {}).get("id")
-        key = self._event_attendance_key(participant, event_id)
-        self.data.attendance[key] = not self.data.attendance.get(key, False)
-        self.notify(
-            f'{participant["name"]} checked in locally.' if self.data.attendance[key]
-            else f'{participant["name"]} checked out locally.',
-            "Attendance updated",
-        )
+        if event_id is None or str(participant.get("event_id")) != str(event_id):
+            self.notify("This participant is not assigned to the selected event.", "Attendance unavailable")
+            return False
+        participant_id = participant.get("id")
+        if participant_id is None:
+            self.notify("This participant has no backend ID and cannot be updated.", "Attendance unavailable")
+            return False
+        if participant.get("attendance_saving"):
+            return False
+
+        checkin = participant.get("checkin")
+        checkout = participant.get("checkout")
+        if not checkin:
+            field = "checkin"
+            message = f'{participant.get("name") or "Participant"} checked in.'
+        elif not checkout:
+            field = "checkout"
+            message = f'{participant.get("name") or "Participant"} checked out.'
+        else:
+            self.notify("This participant has already checked out.", "Attendance updated")
+            return False
+
+        attendance_date = datetime.date.today()
+        previous_value = participant.get(field)
+        participant[field] = attendance_date
+        participant["attendance_saving"] = True
+        payload = {
+            "event_fk": participant.get("event_id"),
+            "user_fk": participant.get("user_fk"),
+            "room_fk": participant.get("room_fk"),
+            "name": participant.get("name"),
+            "email": participant.get("email"),
+            "phone": participant.get("phone"),
+            "checkin": (
+                attendance_date.isoformat() if field == "checkin"
+                else self._attendance_date_payload(participant.get("checkin"))
+            ),
+            "checkout": (
+                attendance_date.isoformat() if field == "checkout"
+                else self._attendance_date_payload(participant.get("checkout"))
+            ),
+            "extra_info": participant.get("extra_info"),
+        }
         self.render()
+        try:
+            saved = await request_json(
+                "PUT",
+                f"{API_BASE_URL.rstrip('/')}/participants/{participant_id}",
+                json=payload,
+            )
+            if not isinstance(saved, dict):
+                raise ValueError("The participants endpoint returned an invalid record.")
+        except (httpx.HTTPError, ValueError, RuntimeError) as error:
+            participant[field] = previous_value
+            participant.pop("attendance_saving", None)
+            self.render()
+            log.exception("Unable to save participant attendance")
+            detail = response_detail(error) if isinstance(error, httpx.HTTPError) else str(error)
+            self.notify(f"Attendance could not be saved: {detail}", "Backend error")
+            return False
+
+        participant.pop("attendance_saving", None)
+        key = self._event_attendance_key(participant, event_id)
+        self.data.attendance[key] = field == "checkin"
+        self.notify(message, "Attendance updated")
+        self.render()
+        return True
 
     async def save_participant(self, participant):
         if self.data.selected_event is None:

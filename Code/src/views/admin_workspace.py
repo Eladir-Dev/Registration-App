@@ -428,7 +428,15 @@ def manage_announcements_screen(announcements, page, on_save, on_delete):
         lambda x: (x["title"], f'{x["date"]} · {x["tag"]} · {x["summary"]}'), fields, page, on_save, on_delete, "Publish")
 
 
-def manage_attendance_screen(participants, attendance, on_toggle, selected_event=None):
+def manage_attendance_screen(
+    participants,
+    on_toggle,
+    selected_event=None,
+    *,
+    status="ready",
+    error=None,
+    on_retry=None,
+):
     search = ft.TextField(hint_text="Search participants by name or email", prefix_icon=ft.Icons.SEARCH, expand=True)
     results = ft.Column(spacing=10)
 
@@ -439,16 +447,35 @@ def manage_attendance_screen(participants, attendance, on_toggle, selected_event
                     or query in str(person.get("email") or "").casefold()]
         rows = []
         for person in matching:
-            checked = attendance.get(str(person.get("email") or "").lower(), False)
+            checked = bool(person.get("checkin")) and not bool(person.get("checkout"))
+            checked_out = bool(person.get("checkin")) and bool(person.get("checkout"))
+            saving = bool(person.get("attendance_saving"))
+
+            async def toggle(e, selected_person=person):
+                await on_toggle(selected_person)
+
             rows.append(card(ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
                 ft.Column(expand=True, tight=True, spacing=3, controls=[
                     ft.Text(person.get("name") or "Unnamed participant", weight=ft.FontWeight.BOLD, color=TEXT),
                     ft.Text(person.get("email") or "", size=12, color=MUTED),
                 ]),
                 ft.Row(tight=True, spacing=8, controls=[
-                    pill("Checked in" if checked else "Not checked in", color=GREEN if checked else MUTED),
-                    ft.OutlinedButton(content="Check out" if checked else "Check in",
-                        on_click=lambda e, p=person: on_toggle(p)),
+                    pill(
+                        "Saving" if saving else
+                        "Checked in" if checked else
+                        "Checked out" if checked_out else
+                        "Not checked in",
+                        color=GREEN if checked else MUTED,
+                    ),
+                    ft.OutlinedButton(
+                        content=(
+                            "Saving..." if saving else
+                            "Checked out" if checked_out else
+                            "Check out" if checked else
+                            "Check in"
+                        ),
+                        disabled=saving or checked_out,
+                        on_click=toggle),
                 ]),
             ])))
         results.controls = rows or [card(ft.Text("No matching participants.", color=MUTED))]
@@ -458,11 +485,27 @@ def manage_attendance_screen(participants, attendance, on_toggle, selected_event
     search.on_change = lambda e: update_results()
     update_results(update_control=False)
     scope = f" · {selected_event.get('name')}" if selected_event else ""
-    return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=12, controls=[
-        heading("Manage Attendance", f"Search and monitor this event's check-ins and check-outs{scope}"),
-        local_data_notice("Check-in and check-out records"),
-        card(ft.Column(tight=True, spacing=12, controls=[search, results])),
-    ])
+    controls = [
+        heading("Manage Attendance", f"Search and monitor this event's check-ins and check-outs{scope}")
+    ]
+    if status == "loading":
+        controls.append(card(ft.Row(
+            alignment=ft.MainAxisAlignment.CENTER,
+            spacing=12,
+            controls=[ft.ProgressRing(), ft.Text("Loading attendance records...", color=MUTED)],
+        )))
+    elif status == "error":
+        error_controls = [ft.Text(error or "Unable to load attendance records.", color=MUTED)]
+        if on_retry:
+            error_controls.append(ft.Button(
+                content="Try again",
+                icon=ft.Icons.REFRESH,
+                on_click=on_retry,
+            ))
+        controls.append(card(ft.Column(tight=True, spacing=10, controls=error_controls)))
+    else:
+        controls.append(card(ft.Column(tight=True, spacing=12, controls=[search, results])))
+    return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=12, controls=controls)
 
 
 def reports_screen(participants, events, rooms, announcements, attendance, selected_event=None):

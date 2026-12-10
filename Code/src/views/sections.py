@@ -1,7 +1,7 @@
 """Room, attendance, maps, profile, and settings screens."""
 
 import flet as ft
-from views.components import BLUE, GREEN, MUTED, NAVY, TEXT, card, heading, label_value, local_data_notice, pill
+from views.components import BLUE, GREEN, MUTED, NAVY, TEXT, card, heading, label_value, pill
 
 
 def room_screen(room=None):
@@ -40,19 +40,71 @@ def room_screen(room=None):
     )
 
 
-def attendance_screen(checked_in, toggle_attendance):
-    status = "Checked in" if checked_in else "Not checked in"
+def attendance_screen(participant, participant_status, error, toggle_attendance, retry):
+    checkin = participant.get("checkin") if participant else None
+    checkout = participant.get("checkout") if participant else None
+    checked_in = bool(checkin) and not bool(checkout)
+    if participant_status == "loading":
+        status = "Loading attendance"
+    elif participant_status == "saving":
+        status = "Saving attendance"
+    elif participant_status == "error":
+        status = "Attendance unavailable"
+    elif participant is None:
+        status = "No participant record"
+    elif checked_in:
+        status = "Checked in"
+    elif checkin and checkout:
+        status = "Checked out"
+    else:
+        status = "Not checked in"
     status_color = GREEN if checked_in else ft.Colors.ORANGE_800
     status_bg = ft.Colors.GREEN_50 if checked_in else ft.Colors.ORANGE_50
-    action = "Check out" if checked_in else "Check in"
+    action = (
+        "Saving attendance" if participant_status == "saving"
+        else "Checked out" if checkout
+        else "Check out" if checked_in
+        else "Check in"
+    )
     icon = ft.Icons.LOGOUT if checked_in else ft.Icons.CHECK_CIRCLE_OUTLINE
+    disabled = (
+        participant_status != "ready"
+        or participant is None
+        or bool(checkout)
+    )
+
+    async def retry_attendance(_):
+        await retry()
+
+    attendance_details = []
+    if checkin:
+        attendance_details.append(
+            ft.Text(f"Check-in date: {checkin}", size=13, color=MUTED)
+        )
+    if checkout:
+        attendance_details.append(
+            ft.Text(f"Check-out date: {checkout}", size=13, color=MUTED)
+        )
+    if error:
+        attendance_details.append(ft.Text(error, size=13, color=ft.Colors.RED_700))
+        attendance_details.append(ft.TextButton(
+            content="Retry",
+            on_click=retry_attendance,
+        ))
+    elif participant_status == "ready" and participant is None:
+        attendance_details.append(ft.Text(
+            "No participant record is linked to this account. Contact the event administrator.",
+            size=13,
+            color=MUTED,
+            text_align=ft.TextAlign.CENTER,
+        ))
+
     return ft.Column(
         expand=True,
         scroll=ft.ScrollMode.AUTO,
         spacing=18,
         controls=[
-            heading("Check In / Out", "Keep your event attendance up to date"),
-            local_data_notice("Attendance status"),
+            heading("Check In / Out", "Your attendance is saved to your participant record"),
             card(
                 ft.Column(
                     tight=True,
@@ -63,8 +115,8 @@ def attendance_screen(checked_in, toggle_attendance):
                         ft.Text("Regional Leadership Summit", size=21, weight=ft.FontWeight.BOLD, color=NAVY, text_align=ft.TextAlign.CENTER),
                         ft.Text("November 24, 2026 · Harborview Conference Center", size=14, color=MUTED, text_align=ft.TextAlign.CENTER),
                         pill(status, color=status_color, background=status_bg),
-                        ft.Button(content=action, icon=icon, on_click=toggle_attendance, bgcolor=NAVY, color=ft.Colors.WHITE),
-                        ft.Text("This development check-in is local to the current session; it is not sent to the live backend.", size=12, color=MUTED, text_align=ft.TextAlign.CENTER),
+                        ft.Button(content=action, icon=icon, on_click=toggle_attendance, disabled=disabled, bgcolor=NAVY, color=ft.Colors.WHITE),
+                        *attendance_details,
                     ],
                 ),
                 padding=30,

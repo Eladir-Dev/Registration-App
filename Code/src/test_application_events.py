@@ -231,6 +231,135 @@ class BackendAreaCrudTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.data.areas, [])
 
 
+class ParticipantAttendanceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.app = TriTerminalApp.__new__(TriTerminalApp)
+        self.app.data = SimpleNamespace(
+            current_user={"id_pk": 7, "email": "participant@example.com"},
+            profile={"email": "participant@example.com"},
+            screen="attendance",
+            attendance={},
+        )
+        self.app.current_participant = {
+            "id_pk": 21,
+            "event_fk": 5,
+            "user_fk": 7,
+            "room_fk": None,
+            "name": "Test User",
+            "email": "participant@example.com",
+            "phone": None,
+            "checkin": None,
+            "checkout": None,
+            "extra_info": None,
+        }
+        self.app.current_participant_status = "ready"
+        self.app.current_participant_error = None
+        self.app.render = Mock()
+        self.app.notify = Mock()
+
+    async def test_check_in_saves_a_date_to_the_backend_participant(self):
+        with (
+            patch("application.API_BASE_URL", "https://api.example"),
+            patch(
+                "application.request_json",
+                new=AsyncMock(return_value={"id_pk": 21}),
+            ) as request,
+        ):
+            result = await self.app.toggle_attendance()
+
+        self.assertTrue(result)
+        self.assertEqual(request.await_args.args, (
+            "PUT",
+            "https://api.example/participants/21",
+        ))
+        payload = request.await_args.kwargs["json"]
+        checkin_date = self.app.current_participant["checkin"]
+        self.assertIsInstance(checkin_date, datetime.date)
+        self.assertEqual(payload["checkin"], checkin_date.isoformat())
+        self.assertIsNone(payload["checkout"])
+        self.assertEqual(self.app.current_participant["id_pk"], 21)
+        self.app.notify.assert_called_once_with("You are now checked in.")
+
+    async def test_failed_check_in_restores_the_participant_record(self):
+        with patch(
+            "application.request_json",
+            new=AsyncMock(side_effect=ValueError("invalid backend response")),
+        ):
+            result = await self.app.toggle_attendance()
+
+        self.assertFalse(result)
+        self.assertIsNone(self.app.current_participant["checkin"])
+        self.app.notify.assert_called_once()
+
+    async def test_check_out_serializes_the_existing_checkin_date(self):
+        self.app.current_participant["checkin"] = datetime.date(2026, 12, 9)
+        with patch(
+            "application.request_json",
+            new=AsyncMock(return_value={"id_pk": 21}),
+        ) as request:
+            result = await self.app.toggle_attendance()
+
+        self.assertTrue(result)
+        payload = request.await_args.kwargs["json"]
+        self.assertEqual(payload["checkin"], "2026-12-09")
+        self.assertIsInstance(self.app.current_participant["checkout"], datetime.date)
+
+
+class AdminAttendanceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.app = TriTerminalApp.__new__(TriTerminalApp)
+        self.app.data = SimpleNamespace(
+            selected_event={"id": 5, "name": "Hackathon"},
+            attendance={},
+        )
+        self.participant = {
+            "id": 21,
+            "event_id": 5,
+            "user_fk": 7,
+            "room_fk": None,
+            "name": "Test User",
+            "email": "participant@example.com",
+            "phone": None,
+            "checkin": None,
+            "checkout": None,
+            "extra_info": None,
+        }
+        self.app.render = Mock()
+        self.app.notify = Mock()
+
+    async def test_admin_check_in_persists_participant_date_to_backend(self):
+        with (
+            patch("application.API_BASE_URL", "https://api.example"),
+            patch(
+                "application.request_json",
+                new=AsyncMock(return_value={"id_pk": 21}),
+            ) as request,
+        ):
+            result = await self.app.toggle_participant_attendance(self.participant)
+
+        self.assertTrue(result)
+        self.assertEqual(request.await_args.args, (
+            "PUT",
+            "https://api.example/participants/21",
+        ))
+        checkin_date = self.participant["checkin"]
+        self.assertIsInstance(checkin_date, datetime.date)
+        self.assertEqual(request.await_args.kwargs["json"]["checkin"], checkin_date.isoformat())
+        self.assertNotIn("locally", self.app.notify.call_args.args[0])
+
+    async def test_failed_admin_check_in_restores_participant_date(self):
+        with patch(
+            "application.request_json",
+            new=AsyncMock(side_effect=ValueError("invalid backend response")),
+        ):
+            result = await self.app.toggle_participant_attendance(self.participant)
+
+        self.assertFalse(result)
+        self.assertIsNone(self.participant["checkin"])
+        self.assertNotIn("attendance_saving", self.participant)
+        self.app.notify.assert_called_once()
+
+
 class BackendFormCreationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = TriTerminalApp.__new__(TriTerminalApp)
