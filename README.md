@@ -1,34 +1,34 @@
 # TriTerminal
 
-- **Universidad:** Universidad de Puerto Rico en Bayamón (UPRB)
-- **Departamento:** Ciencias de Cómputos
-- **Curso:** SICI-4430-VH1 — Gerencia de Proyectos de Sistemas de Información
-- **Semestre:** C61
+- **University:** University of Puerto Rico at Bayamón (UPRB)
+- **Department:** Computer Science
+- **Course:** SICI-4430-VH1 — Information Systems Project Management
+- **Semester:** C61
 
-TriTerminal es una aplicación para el registro y las operaciones de eventos. Incluye espacios para participantes y administradores, con datos de demostración locales e integración de lectura con una API para consultar eventos.
+TriTerminal is an event registration and operations application. It includes spaces for participants and administrators, with local demo data and read-only API integration for retrieving events.
 
-## Funcionalidades
+## Features
 
-### Participantes
+### Participants
 
-- Crear una cuenta e iniciar sesión.
-- Consultar eventos, detalles y anuncios.
-- Registrar asistencia y consultar información de alojamiento.
-- Ver información del lugar y actualizar el perfil.
+- Create an account and sign in.
+- Browse events, details, and announcements.
+- Record attendance and view lodging information.
+- View venue information and update their profile.
 
-### Administración
+### Administration
 
-- Consultar el panel de operaciones y los informes de la sesión.
-- Administrar participantes, áreas, habitaciones, actividades y anuncios.
-- Registrar la asistencia de participantes.
-- Consultar los eventos disponibles desde la API.
+- View the operations dashboard and session reports.
+- Manage participants, areas, rooms, activities, and announcements.
+- Record participant attendance.
+- Browse events available through the API.
 
-## Tecnología y estructura
+## Technology and structure
 
-- **Lenguaje:** Python 3.12 o posterior.
-- **Interfaz:** Flet.
-- **Dependencias:** Flet, httpx2, requests, openpyxl y rich.
-- **Datos:** participantes, áreas, habitaciones, actividades y formularios se consultan/guardan mediante la API; anuncios y asistencia permanecen en memoria durante la sesión.
+- **Language:** Python 3.12 or later.
+- **Interface:** Flet.
+- **Dependencies:** Flet, httpx2, requests, openpyxl, and rich.
+- **Data:** Participants, areas, rooms, activities, and forms are retrieved from and saved through the API; announcements and attendance remain in memory for the duration of the session.
 
 ```text
 Registration-App/
@@ -51,32 +51,32 @@ Registration-App/
     └── Latex_files/
 ```
 
-`run_main.py` inicia la aplicación desde `Code/src`. `Code/pyproject.toml` define la configuración de Flet y sus dependencias de desarrollo.
+`run_main.py` launches the application from `Code/src`. `Code/pyproject.toml` defines the Flet configuration and development dependencies.
 
-## Requisitos
+## Requirements
 
-- Python 3.12 o posterior y pip.
-- Una API disponible para consultar eventos.
-- Una clave Fernet valida para cifrar las credenciales de usuarios.
-- Para generar la aplicación Android: Flet CLI, Java JDK y Android SDK configurados.
-- Windows, macOS o Linux para desarrollo.
+- Python 3.12 or later and pip.
+- An API available for retrieving events.
+- A valid Fernet key for encrypting user credentials.
+- To build the Android app: Flet CLI, Java JDK, and Android SDK configured.
+- Windows, macOS, or Linux for development.
 
-## Instalación y ejecución
+## Installation and running
 
-Desde la raíz del repositorio, instala las dependencias en tu entorno de Python:
+From the repository root, install the dependencies in your Python environment:
 
 ```bash
 python -m pip install -r requirements.txt
 python -m pip install flet-cli
 ```
 
-Configura `API_BASE_URL` con la dirección base de la API antes de iniciar la aplicación. También configura `USER_ENCRYPTION_KEY` con una clave Fernet válida. Por ejemplo:
+Before starting the application, set `API_BASE_URL` to the API's base URL. Also set `USER_ENCRYPTION_KEY` to a valid Fernet key. For example:
 
 **Windows PowerShell**
 
 ```powershell
 $env:API_BASE_URL = "http://localhost:8000"
-$env:USER_ENCRYPTION_KEY = "pegue-aqui-una-clave-fernet-valida"
+$env:USER_ENCRYPTION_KEY = "paste-a-valid-fernet-key-here"
 python run_main.py
 ```
 
@@ -84,56 +84,56 @@ python run_main.py
 
 ```bash
 export API_BASE_URL="http://localhost:8000"
-export USER_ENCRYPTION_KEY="pegue-aqui-una-clave-fernet-valida"
+export USER_ENCRYPTION_KEY="paste-a-valid-fernet-key-here"
 python run_main.py
 ```
 
-Puedes crear una clave valida con:
+You can generate a valid key with:
 
 ```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-La aplicación consulta eventos mediante `GET /events` y usa `/participants`, `/area`, `/rooms` y `/activities` para los registros de participantes, áreas, habitaciones y actividades. Si una solicitud falla, la pantalla muestra el error y permite reintentar.
+The application retrieves events using `GET /events` and uses `/participants`, `/area`, `/rooms`, and `/activities` for participant, area, room, and activity records. If a request fails, the screen displays the error and allows you to retry.
 
-## Generar la aplicación Android
+## Building the Android app
 
-Instala y configura Java JDK y Android SDK en el equipo, además de las dependencias anteriores. Desde la raíz del repositorio, ejecuta:
+Install and configure the Java JDK and Android SDK on your machine, in addition to the dependencies listed above. From the repository root, run:
 
 ```bash
 flet build apk Code/src --module-name main -o artifacts/android-apk
 ```
 
-Flet compila la aplicación y coloca el APK generado en `artifacts/android-apk`. La primera compilación puede requerir conexión a Internet para descargar componentes de la plataforma.
+Flet builds the application and places the generated APK in `artifacts/android-apk`. The first build may require an Internet connection to download platform components.
 
-## Cuentas de demostración
+## Demo accounts
 
-| Rol | Correo | Contraseña |
+| Role | Email | Password |
 |---|---|---|
-| Administrador | `admin@triterminal.test` | `Admin123!` |
-| Participante | `participant@triterminal.test` | `User123!` |
+| Administrator | `admin@triterminal.test` | `Admin123!` |
+| Participant | `participant@triterminal.test` | `User123!` |
 
-Las cuentas nuevas reciben el rol de participante. La autenticación local y las credenciales de demostración son solo para desarrollo; no sustituyen la autenticación y autorización del servidor en producción.
+New accounts are assigned the participant role. Local authentication and demo credentials are for development only; they do not replace server-side authentication and authorization in production.
 
-## Datos y limitaciones
+## Data and limitations
 
-- Las cuentas locales se conservan en las preferencias de Flet. Los cambios de anuncios y asistencia se mantienen en memoria y se pierden al cerrar la aplicación.
-- El esquema actual de la API de habitaciones no incluye capacidad; el de actividades solo incluye área y descripción, no fecha ni hora.
-- Los eventos se consultan desde la API, pero su administración desde la interfaz es de solo lectura.
-- La consulta, creación e importación de formularios están habilitadas temporalmente para datos de prueba. Crear un formulario envía su ID de usuario, evento, URL de Google Sheets y mapeo de columnas a la API; cada formulario ofrece una acción para crear o actualizar sus participantes.
-- Para producción se requiere autenticación y autorización verificadas por el servidor, además de almacenamiento persistente.
+- Local accounts are saved in Flet preferences. Announcement and attendance changes are kept in memory and are lost when the application closes.
+- The current rooms API schema does not include capacity; the activities schema includes only the area and description, not the date or time.
+- Events are retrieved from the API, but event management in the interface is read-only.
+- Form retrieval, creation, and import are temporarily enabled for test data. Creating a form sends its user ID, event, Google Sheets URL, and column mapping to the API; each form provides an action to create or update its participants.
+- Production use requires server-verified authentication and authorization, as well as persistent storage.
 
-## Equipo
+## Team
 
-| Integrante | Puesto | Correo | GitHub |
+| Team member | Role | Email | GitHub |
 |---|---|---|---|
-| Eduardo J. Matos Perez | Programador | [ejmatosperez@gmail.com](mailto:ejmatosperez@gmail.com) | [@Eladir-Dev](https://github.com/Eladir-Dev) |
-| Christian Pagan Calder | Líder de equipo | [Christian.pagan9@upr.edu](mailto:Christian.pagan9@upr.edu) | Pendiente de confirmar |
-| Bryan Rivera Rivera | Analista de sistemas | [bryanriver420@gmail.com](mailto:bryanriver420@gmail.com) | [@Embher-dev](https://github.com/Embher-dev) |
-| Andres Arocho Nunez | Retriever | [andres.arocho5@upr.edu](mailto:andres.arocho5@upr.edu) | [@StevenUlion](https://github.com/StevenUlion) |
+| Eduardo J. Matos Perez | Programmer | [ejmatosperez@gmail.com](mailto:ejmatosperez@gmail.com) | [@Eladir-Dev](https://github.com/Eladir-Dev) |
+| Christian Pagan Calder | Team lead | [Christian.pagan9@upr.edu](mailto:Christian.pagan9@upr.edu) | To be confirmed |
+| Bryan Rivera Rivera | Systems analyst | [bryanriver420@gmail.com](mailto:bryanriver420@gmail.com) | [@Embher-dev](https://github.com/Embher-dev) |
+| Andres Arocho Nunez | Data retriever | [andres.arocho5@upr.edu](mailto:andres.arocho5@upr.edu) | [@StevenUlion](https://github.com/StevenUlion) |
 
-## Documentación
+## Documentation
 
-- [Diagramas del sistema](Documentation/Diagrams)
-- [Fases de desarrollo](Documentation/Latex_files/Fases_of_work)
-- [Versiones y funcionalidades](Documentation/Latex_files/Versiones_y_Funcionalidades)
+- [System diagrams](Documentation/Diagrams)
+- [Development phases](Documentation/Latex_files/Fases_of_work)
+- [Versions and features](Documentation/Latex_files/Versiones_y_Funcionalidades)
